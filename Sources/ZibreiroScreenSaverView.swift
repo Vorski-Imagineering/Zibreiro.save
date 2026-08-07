@@ -15,7 +15,7 @@ final class ZibreiroScreenSaverView: ScreenSaverView {
     // one particular view. New views can arrive during the two-second exit
     // transition, so they must inherit the process-wide stopping state.
     private static var processIsStopping = false
-    private static var processExitScheduled = false
+    private static var pendingProcessExit: DispatchWorkItem?
 
     private let isPreviewMode: Bool
     private var metalView: MTKView?
@@ -63,9 +63,25 @@ final class ZibreiroScreenSaverView: ScreenSaverView {
     }
 
     override func startAnimation() {
-        guard !Self.processIsStopping else {
-            Self.logger.notice("startAnimation rejected because legacy host process is stopping")
-            return
+        if Self.processIsStopping {
+            // The stop notification arrives for the session that is ending, but
+            // macOS reuses this host process and can create the next session's
+            // views before delivering it. A view that is on screen and being
+            // asked to animate is that next session, not a retained corpse of
+            // the last one, so the process is being reused rather than shut
+            // down: clear the latch and call off the exit.
+            //
+            // Retained views from the old session do not reach here, because
+            // they no longer satisfy these conditions. Leaving the latch set
+            // for them was what rendered the new session black.
+            guard isPresentable else {
+                Self.logger.notice("startAnimation rejected because legacy host process is stopping")
+                return
+            }
+            Self.logger.notice("legacy host process reused for a new session; cancelling scheduled exit")
+            Self.processIsStopping = false
+            Self.pendingProcessExit?.cancel()
+            Self.pendingProcessExit = nil
         }
         let isNewStart = !isAnimating
         Self.logger.notice("startAnimation new=\(isNewStart) preview=\(self.isPreviewMode) frame=\(Int(self.frame.width))x\(Int(self.frame.height)) bounds=\(Int(self.bounds.width))x\(Int(self.bounds.height)) windowAttached=\(self.window != nil) hidden=\(self.isHiddenOrHasHiddenAncestor)")
@@ -125,17 +141,19 @@ final class ZibreiroScreenSaverView: ScreenSaverView {
         layer?.backgroundColor = NSColor.black.cgColor
     }
 
-    private var shouldKeepRenderer: Bool {
-        guard !Self.processIsStopping, isAnimating, window != nil else {
-            return false
-        }
+    // On screen and able to draw, independent of whether animation has started.
+    // startAnimation() needs this before calling super, when isAnimating is
+    // still false, so the two checks are kept apart.
+    private var isPresentable: Bool {
+        window != nil && !isHiddenOrHasHiddenAncestor && !visibleRect.isEmpty
+    }
 
+    private var shouldKeepRenderer: Bool {
         // The Wallpaper bridge does not expose reliable NSWindow visibility or
         // occlusion state during startup. Use ScreenSaverView's own lifecycle
         // signals here; the willstop host-exit workaround below is the hard
         // guarantee against retained off-screen instances.
-        return !isHiddenOrHasHiddenAncestor
-            && !visibleRect.isEmpty
+        !Self.processIsStopping && isAnimating && isPresentable
     }
 
     private func configureLifecycleObservers() {
@@ -170,17 +188,27 @@ final class ZibreiroScreenSaverView: ScreenSaverView {
         Self.processIsStopping = true
         releaseRenderer()
 
-        guard !Self.processExitScheduled else { return }
-        Self.processExitScheduled = true
+        guard Self.pendingProcessExit == nil else { return }
 
         // The process is a dedicated legacyScreenSaver host. macOS 14+ may
         // leave it alive indefinitely with all old ScreenSaverViews retained.
         // A short delay lets the host finish its exit transition, then process
         // termination provides a hard guarantee that IOSurfaces and GPU heaps
         // cannot survive into the next saver run.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+        //
+        // The delay is also the window in which the host may be handed a new
+        // session instead. startAnimation() cancels this if that happens, so
+        // the exit only ever lands on a genuinely idle host.
+        let exitWork = DispatchWorkItem {
+            Self.pendingProcessExit = nil
+            guard Self.processIsStopping else {
+                Self.logger.notice("scheduled host exit abandoned; process is serving a new session")
+                return
+            }
             Darwin.exit(0)
         }
+        Self.pendingProcessExit = exitWork
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: exitWork)
     }
 
     private func configureRendererIfNeeded() {

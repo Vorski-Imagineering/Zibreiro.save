@@ -12,6 +12,7 @@ BUNDLE_DIR="$BUILD_DIR/Zibreiro.saver"
 METAL_AIR="$BUILD_DIR/ZibreiroShaders.air"
 METAL_LIBRARY="$BUILD_DIR/default.metallib"
 RENDER_VALIDATOR="$BUILD_DIR/validate-renderer"
+LIFECYCLE_TEST="$BUILD_DIR/lifecycle-test"
 MODULE_CACHE_PATH="${ZIBREIRO_MODULE_CACHE_PATH:-/tmp/zibreiro-metal-module-cache}"
 
 mkdir -p "$BUILD_DIR"
@@ -67,6 +68,20 @@ swiftc \
   -framework Foundation \
   -framework Metal
 "$RENDER_VALIDATOR" "$BUNDLE_DIR"
+
+# A saver that renders correctly can still reach the display as black if the
+# host lifecycle refuses to start it. Drive a stop notification followed by a
+# new session in one process, which is what macOS does when it reuses the
+# legacy host, and fail the build if the second session attaches no renderer.
+swiftc \
+  -sdk "$SDK_PATH" \
+  -module-cache-path "$MODULE_CACHE_PATH" \
+  -target "${ARCH}-apple-macosx${DEPLOYMENT_TARGET}" \
+  "$ROOT_DIR/Tools/lifecycle_test.swift" \
+  -o "$LIFECYCLE_TEST" \
+  -framework AppKit \
+  -framework ScreenSaver
+"$LIFECYCLE_TEST" "$BUNDLE_DIR"
 
 echo "Built $BUNDLE_DIR"
 echo "SDK: macOS $SDK_VERSION ($SDK_PATH)"
