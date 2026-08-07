@@ -126,11 +126,17 @@ fragment float4 pigmentFragment(Raster in [[stage_in]], constant ZibreiroUniform
             // Cloud: two broad, low-frequency masses drifting laterally at
             // different rates. Deliberately wide smoothstep ranges — a narrow
             // one would resolve the noise into individual clouds.
-            // motion.y is in frame widths per second, so the drift is applied
-            // to sp.x before each layer's frequency scaling rather than after.
+            // motion.y and motion.z are in frame widths and heights per second,
+            // so both are applied to sp before each layer's frequency scaling
+            // rather than after. The two layers rise in opposite directions and
+            // at different rates, which keeps the sky from reading as one sheet
+            // of texture being scrolled.
             float cloudDrift = time * u.motion.y;
-            float upper = fbm(float2((sp.x + cloudDrift) * 1.5, skyY * 1.1) + float2(seed * 0.01, t * 0.20));
-            float lower = fbm(float2((sp.x + cloudDrift * 1.9) * 2.3, skyY * 1.7) + float2(-seed * 0.02, -t * 0.15));
+            float cloudRise = time * u.motion.z;
+            float upper = fbm(float2((sp.x + cloudDrift) * 1.5, (skyY - cloudRise) * 1.1)
+                              + float2(seed * 0.01, t * 0.20));
+            float lower = fbm(float2((sp.x + cloudDrift * 1.9) * 2.3, (skyY + cloudRise * 0.7) * 1.7)
+                              + float2(-seed * 0.02, -t * 0.15));
             float coverage = smoothstep(0.34, 0.74, upper * 0.60 + lower * 0.48);
             coverage *= mix(1.0, 0.55, smoothstep(0.40, 1.0, skyHeight));
             float3 cloudTone = mix(cloud, shelf, smoothstep(0.25, 0.85, lower) * 0.55);

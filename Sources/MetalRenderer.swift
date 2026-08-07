@@ -316,14 +316,22 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         value.widthsAndTopHeight = SIMD4(random(0.35, 0.48), random(0.38, 0.50), random(0.36, 0.49), random(0.12, 0.19))
         value.heightsAndMaterial = SIMD4(random(0.10, 0.17), random(0.12, 0.19), random(0.075, 0.145), random(0.25, 1.0))
         // All named compositions share the same palette generation and output
-        // pass. Every composition except the circle gets a fresh 10–200 minute
-        // vertical sweep; the circle instead gets a 5–30 minute heartbeat.
+        // pass. Most get a fresh 10–200 minute vertical sweep; the circle
+        // instead gets a 5–30 minute heartbeat.
         let duration: Float
         if scenario == .smokyCircle {
             // Keep the complete soft sphere on-screen; color and material,
             // rather than placement, provide its per-run variation.
             value.placement = SIMD4(random(0, 1000), 0.5, 0.5, random(0, 1))
             duration = random(5 * 60, 30 * 60)
+        } else if scenario == .dayHorizon {
+            // The night compositions move whole soft forms across the frame, so
+            // a 10–200 minute sweep still leaves something to notice. This one
+            // moves a single boundary across a quarter of the frame height, and
+            // at those durations that boundary reads as fixed. An 8–25 minute
+            // round trip keeps the drift unhurried while letting the horizon
+            // visibly rise or fall over a minute of watching.
+            duration = random(8 * 60, 25 * 60) * (Bool.random() ? 1 : -1)
         } else {
             duration = random(10 * 60, 200 * 60) * (Bool.random() ? 1 : -1)
         }
@@ -332,10 +340,12 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         // vertical sweep: smoothstep, sine, cubic, or quartic.
         value.motion.x = Float(Int.random(in: 0...3))
         // day-horizon's cloud masses cross the frame laterally on their own
-        // clock, in frame widths per second. One width every 5–12 minutes is
-        // slow enough to stay calm but fast enough to be visible within a
-        // minute of watching, unlike the horizon sweep it sits above.
-        value.motion.y = scenario == .dayHorizon ? random(1 / (12 * 60), 1 / (5 * 60)) : 0
+        // clock, in frame widths per second — one width every 3–7 minutes.
+        value.motion.y = scenario == .dayHorizon ? random(1 / (7 * 60), 1 / (3 * 60)) : 0
+        // Their vertical rise and fall, in frame heights per second. Kept well
+        // under the lateral rate: clouds that climb as fast as they travel read
+        // as a scrolling texture rather than as weather.
+        value.motion.z = scenario == .dayHorizon ? random(1 / (26 * 60), 1 / (11 * 60)) : 0
         let colors = palette.map(color)
         value.baseDark = colors[0]
         value.deepRed = colors[1]
