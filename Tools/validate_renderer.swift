@@ -22,6 +22,7 @@ enum ValidationError: Error, CustomStringConvertible {
     case setup(String)
     case command(String)
     case blackOutput(Float)
+    case luminanceOutOfBand(String, Float, ClosedRange<Float>)
 
     var description: String {
         switch self {
@@ -29,8 +30,19 @@ enum ValidationError: Error, CustomStringConvertible {
         case .setup(let message): return "setup failed: \(message)"
         case .command(let message): return "Metal command failed: \(message)"
         case .blackOutput(let maximum): return "rendered output is black (maximum sampled luminance \(maximum))"
+        case .luminanceOutOfBand(let name, let mean, let band):
+            return "\(name) mean luminance \(mean) is outside \(band.lowerBound)...\(band.upperBound)"
         }
     }
+}
+
+// A night composition is only required not to be black. The day composition
+// gets a band as well: palette slots wired into the wrong shader roles still
+// render a plausible-looking image, but not one at daylight luminance.
+struct ValidationCase {
+    let name: String
+    let uniforms: ZibreiroUniforms
+    let meanLuminanceBand: ClosedRange<Float>?
 }
 
 func makeTexture(
@@ -51,6 +63,37 @@ func makeTexture(
     return texture
 }
 
+func makeValidationCases() -> [ValidationCase] {
+    var night = ZibreiroUniforms()
+    night.placement = SIMD4(127, 0.72, 0.50, 0.26)
+    night.widthsAndTopHeight = SIMD4(0.42, 0.44, 0.42, 0.16)
+    night.heightsAndMaterial = SIMD4(0.14, 0.16, 0.10, 0.55)
+    night.surface = SIMD4(0.55, 0.72, 0, 3600)
+    night.motion = SIMD4(1, 0, 0, 0)
+    night.baseDark = SIMD4(0.055, 0.026, 0.020, 1)
+    night.deepRed = SIMD4(0.42, 0.055, 0.028, 1)
+    night.ember = SIMD4(0.76, 0.22, 0.065, 1)
+    night.ochre = SIMD4(0.86, 0.54, 0.17, 1)
+    night.bruised = SIMD4(0.12, 0.045, 0.085, 1)
+    night.smokeGold = SIMD4(0.62, 0.40, 0.18, 1)
+
+    // day-horizon, cool morning family. Slot order matches MetalRenderer.
+    var day = night
+    day.surface = SIMD4(0.55, 0.72, 5, 3600)
+    day.motion = SIMD4(1, 1.0 / (60 * 60), 0, 0)
+    day.baseDark = SIMD4(0.55, 0.68, 0.83, 1)
+    day.deepRed = SIMD4(0.90, 0.92, 0.93, 1)
+    day.ember = SIMD4(0.91, 0.89, 0.82, 1)
+    day.ochre = SIMD4(0.66, 0.66, 0.42, 1)
+    day.bruised = SIMD4(0.58, 0.60, 0.67, 1)
+    day.smokeGold = SIMD4(0.20, 0.31, 0.19, 1)
+
+    return [
+        ValidationCase(name: "night", uniforms: night, meanLuminanceBand: nil),
+        ValidationCase(name: "day-horizon", uniforms: day, meanLuminanceBand: 0.30...0.80)
+    ]
+}
+
 func validate(bundlePath: String) throws {
     guard MemoryLayout<ZibreiroUniforms>.stride == 192 else {
         throw ValidationError.setup("uniform stride is \(MemoryLayout<ZibreiroUniforms>.stride), expected 192")
@@ -65,8 +108,7 @@ func validate(bundlePath: String) throws {
     guard let vertex = library.makeFunction(name: "fullscreenVertex"),
           let pigment = library.makeFunction(name: "pigmentFragment"),
           let output = library.makeFunction(name: "outputFragment"),
-          let queue = device.makeCommandQueue(),
-          let commandBuffer = queue.makeCommandBuffer() else {
+          let queue = device.makeCommandQueue() else {
         throw ValidationError.setup("shader functions or command queue unavailable")
     }
 
@@ -107,19 +149,12 @@ func validate(bundlePath: String) throws {
             withBytes: bytes.baseAddress!, bytesPerRow: 128)
     }
 
-    var uniforms = ZibreiroUniforms()
+    for validationCase in makeValidationCases() {
+    var uniforms = validationCase.uniforms
     uniforms.resolutionAndTime = SIMD4(Float(pigmentWidth), Float(pigmentHeight), 60, 0)
-    uniforms.placement = SIMD4(127, 0.72, 0.50, 0.26)
-    uniforms.widthsAndTopHeight = SIMD4(0.42, 0.44, 0.42, 0.16)
-    uniforms.heightsAndMaterial = SIMD4(0.14, 0.16, 0.10, 0.55)
-    uniforms.surface = SIMD4(0.55, 0.72, 0, 3600)
-    uniforms.motion = SIMD4(1, 0, 0, 0)
-    uniforms.baseDark = SIMD4(0.055, 0.026, 0.020, 1)
-    uniforms.deepRed = SIMD4(0.42, 0.055, 0.028, 1)
-    uniforms.ember = SIMD4(0.76, 0.22, 0.065, 1)
-    uniforms.ochre = SIMD4(0.86, 0.54, 0.17, 1)
-    uniforms.bruised = SIMD4(0.12, 0.045, 0.085, 1)
-    uniforms.smokeGold = SIMD4(0.62, 0.40, 0.18, 1)
+    guard let commandBuffer = queue.makeCommandBuffer() else {
+        throw ValidationError.setup("command buffer unavailable")
+    }
 
     let pigmentPass = MTLRenderPassDescriptor()
     pigmentPass.colorAttachments[0].texture = pigmentTexture
@@ -178,7 +213,11 @@ func validate(bundlePath: String) throws {
     guard maximumLuminance > 0.03 else {
         throw ValidationError.blackOutput(maximumLuminance)
     }
-    print("PASS device=\(device.name) pigment=\(pigmentWidth)x\(pigmentHeight) output=\(outputWidth)x\(outputHeight) meanLuminance=\(meanLuminance) maxLuminance=\(maximumLuminance)")
+    if let band = validationCase.meanLuminanceBand, !band.contains(meanLuminance) {
+        throw ValidationError.luminanceOutOfBand(validationCase.name, meanLuminance, band)
+    }
+    print("PASS scenario=\(validationCase.name) device=\(device.name) pigment=\(pigmentWidth)x\(pigmentHeight) output=\(outputWidth)x\(outputHeight) meanLuminance=\(meanLuminance) maxLuminance=\(maximumLuminance)")
+    }
 }
 
 do {

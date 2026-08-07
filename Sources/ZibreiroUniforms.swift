@@ -12,7 +12,9 @@ struct ZibreiroUniforms {
     // grain, vignette, scenario transport value, signed two-bands sweep
     // duration (or smoky-circle's 5–30 minute pulse duration).
     var surface = SIMD4<Float>(repeating: 0)
-    // Non-circle vertical-sweep easing curve; remaining values reserved.
+    // x: non-circle vertical-sweep easing curve. y: day-horizon's lateral
+    // cloud drift rate, in frame widths per second (zero elsewhere).
+    // z, w reserved.
     var motion = SIMD4<Float>(repeating: 0)
     var baseDark = SIMD4<Float>(repeating: 0)
     var deepRed = SIMD4<Float>(repeating: 0)

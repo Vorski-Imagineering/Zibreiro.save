@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Metal
 import MetalKit
@@ -8,14 +9,24 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     private static let maximumPigmentDimension = 2560
     private static let logger = Logger(subsystem: "com.example.Zibreiro", category: "metal")
 
+    // Day scenarios are drawn only under a light system appearance and night
+    // scenarios only under a dark one. macOS "Auto" appearance already flips at
+    // sunrise and sunset, so following it gives daylight compositions by day
+    // without Zibreiro owning a clock of its own.
+    enum Mode {
+        case day
+        case night
+    }
+
     // Names are the source of truth. The numeric value only crosses the
     // Swift/Metal boundary in the fixed-layout uniform buffer.
-    private enum Scenario: CaseIterable {
+    enum Scenario: CaseIterable {
         case originalForms
         case twoBands
         case warmCoolHorizon
         case stackedStrata
         case smokyCircle
+        case dayHorizon
 
         var slug: String {
             switch self {
@@ -24,6 +35,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             case .warmCoolHorizon: return "warm-cool-horizon"
             case .stackedStrata: return "stacked-strata"
             case .smokyCircle: return "smoky-circle"
+            case .dayHorizon: return "day-horizon"
             }
         }
 
@@ -34,8 +46,25 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             case .warmCoolHorizon: return 2
             case .stackedStrata: return 3
             case .smokyCircle: return 4
+            case .dayHorizon: return 5
             }
         }
+
+        var mode: Mode {
+            switch self {
+            case .dayHorizon: return .day
+            default: return .night
+            }
+        }
+    }
+
+    // smoky-circle is temporarily out of rotation; its shader path and
+    // per-composition tuning stay intact so it can be restored by removing it
+    // from this set.
+    private static let withheldScenarios: Set<Scenario> = [.smokyCircle]
+
+    static func rotation(for mode: Mode) -> [Scenario] {
+        Scenario.allCases.filter { $0.mode == mode && !withheldScenarios.contains($0) }
     }
 
     private let device: MTLDevice
@@ -53,6 +82,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     private var reportedMissingDrawable = false
     private var reportedMissingCommandBuffer = false
     private var submittedFrameCount: UInt64 = 0
+    private weak var attachedView: MTKView?
     private let completionLock = NSLock()
     private var reportedFirstCompletion = false
 
@@ -96,19 +126,33 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         outputDescriptor.colorAttachments[0].pixelFormat = .rgba16Float
         outputPipeline = try device.makeRenderPipelineState(descriptor: outputDescriptor)
         blueNoiseTexture = try Self.makeBlueNoiseTexture(device: device, bundle: bundle)
-        uniforms = Self.makeComposition()
+        uniforms = Self.makeComposition(mode: Self.currentMode(for: nil))
         super.init()
         Self.logger.notice("renderer initialized successfully build=\(build, privacy: .public)")
     }
 
     func attach(to view: MTKView) {
+        attachedView = view
         mtkView(view, drawableSizeWillChange: view.drawableSize)
     }
 
     func startNewComposition() {
-        uniforms = Self.makeComposition()
+        // Resolved per composition rather than once at init, so an appearance
+        // change part way through a session takes effect at the next
+        // composition boundary instead of mid-paint.
+        let mode = Self.currentMode(for: attachedView)
+        uniforms = Self.makeComposition(mode: mode)
         startedAt = ProcessInfo.processInfo.systemUptime
-        Self.logger.notice("new composition scenario=\(Int(self.uniforms.surface.z)) durationSeconds=\(abs(self.uniforms.surface.w)) curve=\(Int(self.uniforms.motion.x))")
+        Self.logger.notice("new composition scenario=\(Int(self.uniforms.surface.z)) mode=\(mode == .day ? "day" : "night", privacy: .public) durationSeconds=\(abs(self.uniforms.surface.w)) curve=\(Int(self.uniforms.motion.x))")
+    }
+
+    // The attached view carries the appearance the saver is actually drawn
+    // under. The application is the fallback for the pre-attach composition
+    // built during init; a dark rotation is the last resort.
+    static func currentMode(for view: NSView?) -> Mode {
+        let appearance = view?.effectiveAppearance ?? NSApp?.effectiveAppearance
+        guard let match = appearance?.bestMatch(from: [.aqua, .darkAqua]) else { return .night }
+        return match == .aqua ? .day : .night
     }
 
     func shutdown() {
@@ -229,14 +273,16 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         Self.logger.notice("first frame completed status=\(commandBuffer.status.rawValue) presentedTime=\(drawable.presentedTime)")
     }
 
-    private static func makeComposition() -> ZibreiroUniforms {
+    static func makeComposition(mode: Mode, forcing forcedScenario: Scenario? = nil) -> ZibreiroUniforms {
         func random(_ lower: Float, _ upper: Float) -> Float { Float.random(in: lower...upper) }
         func color(_ base: SIMD3<Float>) -> SIMD4<Float> {
             SIMD4(max(0.005, min(0.95, base.x + random(-0.035, 0.035))),
                   max(0.005, min(0.95, base.y + random(-0.035, 0.035))),
                   max(0.005, min(0.95, base.z + random(-0.035, 0.035))), 1)
         }
-        let paletteFamilies: [[SIMD3<Float>]] = [
+        // Night families ground everything in near-black. Slot order is
+        // baseDark, deepRed, ember, ochre, bruised, smokeGold.
+        let nightFamilies: [[SIMD3<Float>]] = [
             // Restrained umbers, reds, and ochres.
             [SIMD3(0.055, 0.026, 0.020), SIMD3(0.42, 0.055, 0.028), SIMD3(0.76, 0.22, 0.065), SIMD3(0.86, 0.54, 0.17), SIMD3(0.12, 0.045, 0.085), SIMD3(0.62, 0.40, 0.18)],
             // Deep green (the legacy first composition family).
@@ -248,15 +294,30 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             // Cobalt, plum, and muted rose for the cooler stacked fields.
             [SIMD3(0.010, 0.018, 0.065), SIMD3(0.05, 0.12, 0.42), SIMD3(0.16, 0.28, 0.70), SIMD3(0.34, 0.40, 0.72), SIMD3(0.16, 0.035, 0.16), SIMD3(0.38, 0.15, 0.30)]
         ]
+        // Day families reuse the same six slots with daylight meanings:
+        // baseDark is sky blue, deepRed cloud white, ember the cream light
+        // break, ochre the gold land, bruised the grey-mauve cloud shelf, and
+        // smokeGold the dark green foreground. The names are wire slots, not
+        // semantics. Values stay at or below 0.93 so the ±0.035 jitter below
+        // is not flattened by its 0.95 ceiling.
+        let dayFamilies: [[SIMD3<Float>]] = [
+            // Cool morning: blue-leaning sky, cold white cloud, green land.
+            [SIMD3(0.55, 0.68, 0.83), SIMD3(0.90, 0.92, 0.93), SIMD3(0.91, 0.89, 0.82), SIMD3(0.66, 0.66, 0.42), SIMD3(0.58, 0.60, 0.67), SIMD3(0.20, 0.31, 0.19)],
+            // Flat overcast: desaturated grey-blue, warm-grey shelf, olive land.
+            [SIMD3(0.63, 0.69, 0.76), SIMD3(0.86, 0.87, 0.87), SIMD3(0.88, 0.86, 0.81), SIMD3(0.60, 0.61, 0.41), SIMD3(0.62, 0.61, 0.62), SIMD3(0.24, 0.31, 0.22)],
+            // Late afternoon: warmer break, gold-leaning land, mauve shelf.
+            [SIMD3(0.58, 0.70, 0.82), SIMD3(0.91, 0.90, 0.87), SIMD3(0.93, 0.87, 0.74), SIMD3(0.74, 0.65, 0.36), SIMD3(0.65, 0.59, 0.63), SIMD3(0.26, 0.30, 0.18)]
+        ]
+        let scenario = forcedScenario ?? rotation(for: mode).randomElement() ?? .originalForms
+        let paletteFamilies = scenario.mode == .day ? dayFamilies : nightFamilies
         let palette = paletteFamilies[Int.random(in: 0..<paletteFamilies.count)]
         var value = ZibreiroUniforms()
         value.placement = SIMD4(random(0, 1000), random(0.68, 0.78), random(0.44, 0.56), random(0.20, 0.32))
         value.widthsAndTopHeight = SIMD4(random(0.35, 0.48), random(0.38, 0.50), random(0.36, 0.49), random(0.12, 0.19))
         value.heightsAndMaterial = SIMD4(random(0.10, 0.17), random(0.12, 0.19), random(0.075, 0.145), random(0.25, 1.0))
-        // All named compositions share the same palette generation and output pass.
-        // The first four compositions get a fresh 10–200 minute vertical
-        // sweep; the circle instead gets a 5–30 minute, slow heartbeat cycle.
-        let scenario = Scenario.allCases.randomElement()!
+        // All named compositions share the same palette generation and output
+        // pass. Every composition except the circle gets a fresh 10–200 minute
+        // vertical sweep; the circle instead gets a 5–30 minute heartbeat.
         let duration: Float
         if scenario == .smokyCircle {
             // Keep the complete soft sphere on-screen; color and material,
@@ -270,6 +331,9 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         // Each non-circle composition chooses an easing curve for its shared
         // vertical sweep: smoothstep, sine, cubic, or quartic.
         value.motion.x = Float(Int.random(in: 0...3))
+        // day-horizon's cloud stipple crosses the frame laterally on its own
+        // clock, slower than the horizon sweep it sits above.
+        value.motion.y = scenario == .dayHorizon ? random(1 / (90 * 60), 1 / (40 * 60)) : 0
         let colors = palette.map(color)
         value.baseDark = colors[0]
         value.deepRed = colors[1]

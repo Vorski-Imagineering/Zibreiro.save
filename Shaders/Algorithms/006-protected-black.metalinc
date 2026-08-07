@@ -37,6 +37,7 @@ constant float twoBands = 1.0;
 constant float warmCoolHorizon = 2.0;
 constant float stackedStrata = 3.0;
 constant float smokyCircle = 4.0;
+constant float dayHorizon = 5.0;
 float3 pigment(float3 a, float3 b, float x) {
     // Algorithm 001 squared both already-dark sRGB endpoints, collapsing most
     // shadow variation into very few display codes. A 1.35 density exponent
@@ -83,6 +84,95 @@ fragment float4 pigmentFragment(Raster in [[stage_in]], constant ZibreiroUniform
     float middle = softRect(p, float2(0.5, middleCenter), float2(u.widthsAndTopHeight.y, u.heightsAndMaterial.x), softness * 1.08);
     float lower = softRect(p, float2(0.5, lowerCenter), float2(u.widthsAndTopHeight.z, u.heightsAndMaterial.y), softness * 1.12);
     float vignette = smoothstep(0.96, 0.25, length((uv - 0.5) * float2(aspect, 1.0)));
+
+    if (u.surface.z == dayHorizon) {
+            // day-horizon: the only light composition. Its palette slots carry
+            // daylight meanings — baseDark is sky blue, deepRed cloud white,
+            // ember the cream light break, ochre the gold land, bruised the
+            // grey-mauve cloud shelf, smokeGold the dark green foreground.
+            //
+            // Everything here mixes linearly rather than through pigment().
+            // That helper's 1.35 density exponent exists to keep near-black
+            // endpoints from collapsing; applied to pale values it only
+            // darkens and muddies them.
+            // The output pass indexes the pigment texture with read(), whose
+            // origin is top-left, using uv, whose origin is bottom-left, so
+            // the pipeline presents this texture vertically flipped. The other
+            // compositions are near enough vertically symmetric that it never
+            // showed. A sky-over-land composition is not, so it works in
+            // screen space: skyY is 0 at the bottom of the display, 1 at the top.
+            float skyY = 1.0 - uv.y;
+            float2 sp = float2(p.x, 1.0 - p.y);
+
+            float horizon = mix(0.30, 0.56, sweepProgress)
+                + (fbm(float2(uv.x * 3.0, t * 0.30 + seed)) - 0.5) * 0.055;
+            horizon = clamp(horizon, 0.22, 0.64);
+
+            float3 sky = u.baseDark.rgb;
+            float3 cloud = u.deepRed.rgb;
+            float3 cream = u.ember.rgb;
+            float3 land = u.ochre.rgb;
+            float3 shelf = u.bruised.rgb;
+            float3 foreground = u.smokeGold.rgb;
+
+            // Sky: palest just above the horizon, deepening toward the zenith.
+            float skyHeight = clamp((skyY - horizon) / max(1.0 - horizon, 0.001), 0.0, 1.0);
+            float3 color = mix(mix(cream, sky, 0.40), sky, smoothstep(0.0, 0.80, skyHeight));
+
+            // Cloud stipple: a coarse mass gated by a much finer pebbling, the
+            // two drifting laterally at different rates. Both are compressed
+            // vertically and more so with height, which is what turns an even
+            // noise field into rows of altocumulus receding toward the horizon.
+            float cloudDrift = time * u.motion.y;
+            float perspective = 1.0 + skyHeight * 3.5;
+            float2 cloudSpace = float2(sp.x + cloudDrift, skyY * perspective);
+            float cloudMass = fbm(cloudSpace * float2(2.4 + grain * 0.7, 1.5) + float2(seed * 0.01, 0.0));
+            float pebble = fbm(float2(sp.x + cloudDrift * 1.8, skyY * perspective)
+                               * float2(16.0 + grain * 4.0, 9.0) + seed * 0.02);
+            float stipple = smoothstep(0.34, 0.62, cloudMass) * smoothstep(0.36, 0.68, pebble);
+            float sheet = smoothstep(0.52, 0.80, cloudMass);
+            float coverage = clamp(stipple * 0.85 + sheet * 0.55, 0.0, 1.0);
+            // Thins toward the zenith, as altocumulus does overhead, and fades
+            // out just above the horizon so the shelf below reads separately.
+            coverage *= mix(1.0, 0.45, smoothstep(0.55, 1.0, skyHeight));
+            float3 cloudTone = mix(cloud, mix(shelf, cloud, 0.5), smoothstep(0.30, 0.80, 1.0 - pebble));
+            color = mix(color, cloudTone, coverage * smoothstep(0.0, 0.09, skyY - horizon));
+
+            // Light break: a broad warm patch above the horizon whose centre
+            // wanders slowly, standing in for sun through a gap in the sheet.
+            float2 breakCentre = float2(0.5 + sin(time * 0.011 + seed * 0.01) * 0.22 * aspect,
+                                        horizon + 0.14 + sin(time * 0.008 + 1.3) * 0.035);
+            float glow = 1.0 - smoothstep(0.0, 0.30, length((sp - breakCentre) * float2(0.80, 1.45)));
+            color = mix(color, cream, glow * 0.60 * smoothstep(0.0, 0.04, skyY - horizon));
+
+            // Shelf: a soft grey-mauve band hugging the horizon from above,
+            // with an irregular painted upper edge rather than a ramp.
+            float shelfEdge = 0.085 + (fbm(float2(sp.x * 4.5, t * 0.25 + seed)) - 0.5) * 0.045;
+            float shelfBand = smoothstep(shelfEdge, shelfEdge * 0.35, skyY - horizon)
+                * smoothstep(-0.03, 0.005, skyY - horizon);
+            color = mix(color, mix(shelf, cloud, 0.25 + grainLarge * 0.25), shelfBand * 0.75);
+
+            // Land: an fbm patchwork of gold and green. Its cells stretch
+            // horizontally and compress with distance, reading as fields.
+            float landDepth = clamp((horizon - skyY) / max(horizon, 0.001), 0.0, 1.0);
+            float landPerspective = 1.0 + (1.0 - landDepth) * 5.0;
+            float2 fieldSpace = float2(sp.x * 3.2, skyY * landPerspective * 2.2);
+            float fields = fbm(fieldSpace + float2(seed * 0.03, t * 0.4));
+            float parcels = fbm(fieldSpace * 2.6 + float2(-seed * 0.02, 0.0));
+            float3 ground = mix(land, foreground, smoothstep(0.32, 0.70, fields));
+            ground = mix(ground, mix(ground, foreground, 0.55), smoothstep(0.45, 0.75, parcels) * 0.5);
+            // Haze where the fields meet the horizon, and a darker foreground
+            // at the very bottom edge.
+            ground = mix(mix(shelf, ground, 0.40), ground, smoothstep(0.0, 0.20, landDepth));
+            ground *= mix(1.0, 0.55, smoothstep(0.40, 1.0, landDepth));
+            color = mix(color, ground, smoothstep(0.010, -0.010, skyY - horizon));
+
+            // A far gentler vignette than the night compositions use; a heavy
+            // one reads as a defect against a pale sky rather than as depth.
+            color *= mix(0.88, 1.04, mix(1.0, vignette, u.surface.y));
+            color += (grainFine - 0.5) * (0.008 + grain * 0.014) + (paper - 0.5) * 0.014;
+            return float4(clamp(pow(max(color, 0.0), float3(0.98)), 0.0, 1.0), 1.0);
+    }
 
     if (u.surface.z == smokyCircle) {
             // smoky-circle: a single, deeply blurred circular cloud. Its edge
