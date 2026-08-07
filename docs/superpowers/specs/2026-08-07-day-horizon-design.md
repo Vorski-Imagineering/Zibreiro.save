@@ -21,7 +21,7 @@ sweep.
 
 - `.night` — `originalForms`, `twoBands`, `warmCoolHorizon`, `stackedStrata`,
   `smokyCircle`
-- `.day` — `dayHorizon`
+- `.day` — `dayHorizon`, `dayRifts`, `dayFields`
 
 Selection is exclusive: a light system appearance draws only `.day` scenarios, a
 dark appearance only `.night` ones. macOS "Auto" appearance already flips at
@@ -38,8 +38,18 @@ The effective pool is therefore:
 Scenario.allCases.filter { $0.mode == mode && $0 != .smokyCircle }
 ```
 
-`.day` starts with a single member. More day scenarios are expected; nothing in
-this design assumes the pool size.
+`day-rifts` is sky alone: three near-horizontal strata shearing past one
+another, with rifts of open sky widening and closing where they misalign.
+`day-fields` is the land, with the sky kept to a strip along the top and a broad
+cloud shadow crossing the ground as its subject.
+
+A fourth composition, `day-zenith`, was built and removed. It looked straight up
+at a sheet converging on a point, rotating slowly. Rotation about a point
+produces arcs whether or not the point is in frame, so it read as a circle no
+matter how far the centre was pushed off screen, and mixing the grey-mauve slot
+into its cloud turned it pink under the late-afternoon palette. It was also a
+third cloud field, which added nothing next to the other two. `day-fields`
+replaced it.
 
 ### Reading the appearance
 

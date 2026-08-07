@@ -39,7 +39,7 @@ constant float stackedStrata = 3.0;
 constant float smokyCircle = 4.0;
 constant float dayHorizon = 5.0;
 constant float dayRifts = 6.0;
-constant float dayZenith = 7.0;
+constant float dayFields = 7.0;
 float3 pigment(float3 a, float3 b, float x) {
     // Algorithm 001 squared both already-dark sRGB endpoints, collapsing most
     // shadow variation into very few display codes. A 1.35 density exponent
@@ -102,11 +102,13 @@ fragment float4 pigmentFragment(Raster in [[stage_in]], constant ZibreiroUniform
     // read the palette slots with daylight meanings, and they mix linearly
     // rather than through pigment(), whose 1.35 density exponent exists to keep
     // near-black endpoints from collapsing and only muddies pale values.
-    if (u.surface.z == dayRifts || u.surface.z == dayZenith) {
+    if (u.surface.z == dayRifts || u.surface.z == dayFields) {
             float3 sky = u.baseDark.rgb;
             float3 cloud = u.deepRed.rgb;
             float3 cream = u.ember.rgb;
+            float3 land = u.ochre.rgb;
             float3 shelf = u.bruised.rgb;
+            float3 foreground = u.smokeGold.rgb;
             float3 color;
 
             if (u.surface.z == dayRifts) {
@@ -144,42 +146,65 @@ fragment float4 pigmentFragment(Raster in [[stage_in]], constant ZibreiroUniform
                     float glow = 1.0 - smoothstep(0.0, 0.52, length((p - bloom) * float2(0.65, 1.30)));
                     color = mix(color, cream, glow * glow * 0.30);
             } else {
-                    // day-zenith: the high sheet seen at a steep angle, its
-                    // cells broad near the viewer and compressing toward the
-                    // point they converge on.
+                    // day-fields: the land, not the sky. day-horizon divides
+                    // the frame between the two and day-rifts is sky alone, so
+                    // a third cloud field would add nothing; this one keeps the
+                    // sky to a strip along the top and gives the rest to the
+                    // ground.
                     //
-                    // That convergence point sits outside the frame, above the
-                    // top edge and off to one side. Centring it produced a
-                    // bullseye — a disc of open sky ringed by cloud — which is
-                    // a target rather than a sky. Keeping it out of view leaves
-                    // only the gradient of scale across the frame, which is the
-                    // part that reads as depth.
-                    float2 centre = float2(0.30 + sin(time * 0.0055 + seed * 0.01) * 0.16 * aspect,
-                                           1.28 + cos(time * 0.0047 + 1.1) * 0.10);
-                    float2 q = rotate(p - centre, time * u.motion.z);
-                    float radius = length(q);
-                    // Compression grows with distance from that point. Because
-                    // the point is off-frame the visible range never reaches
-                    // the smooth centre, so no ring forms anywhere on screen.
-                    float compression = mix(0.55, 0.95, sweepProgress);
-                    float2 zq = q * (0.30 + dot(q, q) * compression) * 3.4;
-                    float sheet = fbm(zq + float2(seed * 0.02, t * 0.30));
-                    float texture = fbm(zq * 2.2 - float2(t * 0.22, seed * 0.01));
+                    // An earlier attempt here looked straight up, with the sheet
+                    // converging on a point and slowly rotating. Rotation about
+                    // a point produces arcs whether or not the point is in
+                    // frame, and the result read as a circle no matter how far
+                    // the centre was pushed away. There is nothing circular in
+                    // this composition and nothing rotates.
+                    float settle = time * u.motion.z;
 
-                    // Deeper blue nearest the convergence, paling away from it.
-                    // A shallow ramp over the visible radius band only, so the
-                    // gradient never closes into a circle.
-                    color = mix(sky, mix(sky, cream, 0.60), smoothstep(0.60, 1.55, radius));
-                    float coverage = smoothstep(0.36, 0.72, sheet * 0.66 + texture * 0.40);
-                    color = mix(color, mix(cloud, shelf, smoothstep(0.30, 0.82, texture) * 0.50),
-                                coverage * 0.88);
+                    // Three broad masses, each drifting vertically at its own
+                    // rate so they slowly change which one sits proud.
+                    float near = fbm(float2(p.x * 1.6, (uv.y + settle) * 2.3)
+                                     + float2(seed * 0.01, t * 0.30));
+                    float middle = fbm(float2(p.x * 2.1, (uv.y - settle * 0.65) * 3.1)
+                                       + float2(-seed * 0.02, -t * 0.22));
+                    float far = fbm(float2(p.x * 2.8, (uv.y + settle * 0.4) * 4.4)
+                                    + float2(seed * 0.03, t * 0.16));
 
-                    // The break is placed away from the convergence rather than
-                    // on it, for the same reason the centre is off-frame.
-                    float2 bloom = float2(0.72 + sin(time * 0.009 + seed * 0.02) * 0.16 * aspect,
-                                          0.34 + cos(time * 0.007) * 0.09);
-                    float glow = 1.0 - smoothstep(0.0, 0.50, length((p - bloom) * float2(0.80, 1.25)));
-                    color = mix(color, cream, glow * glow * 0.30);
+                    // The skyline sits high and moves only a little: the land is
+                    // the subject, and a horizon on the same sweep as
+                    // day-horizon's would make this a variation on it.
+                    float skyline = mix(0.74, 0.86, sweepProgress)
+                        + (fbm(float2(uv.x * 2.5, t * 0.20 + seed)) - 0.5) * 0.035;
+
+                    // Sky strip: pale, and deliberately plain. Anything more
+                    // and the eye goes back to the weather.
+                    color = mix(mix(cream, sky, 0.55), sky, smoothstep(0.0, 0.35, uv.y - skyline));
+
+                    // Land. Gold and green interchange as the masses settle; the
+                    // mauve slot appears only as haze at the skyline, which is
+                    // the whole of its role here — mixed into the fields it
+                    // turns the composition pink.
+                    float3 ground = mix(land, foreground, smoothstep(0.26, 0.76, near));
+                    ground = mix(ground, mix(land, cream, 0.35), smoothstep(0.52, 0.86, middle) * 0.45);
+                    ground = mix(ground, mix(foreground, land, 0.30), smoothstep(0.55, 0.88, far) * 0.35);
+
+                    // Cloud shadow: one broad soft darkening crossing the land,
+                    // and the reason to watch. It is the fastest motion in any
+                    // day composition and still takes minutes to cross.
+                    float shadowDrift = time * u.motion.y;
+                    float shadow = fbm(float2((p.x + shadowDrift) * 0.9, uv.y * 1.3)
+                                       + float2(seed * 0.04, 0.0));
+                    float shade = smoothstep(0.38, 0.72, shadow);
+                    ground *= mix(1.10, 0.72, shade);
+                    // Lit ground warms as well as brightens, which is what keeps
+                    // the shadow reading as light rather than as a grey wash.
+                    ground = mix(ground, mix(ground, cream, 0.22), (1.0 - shade) * 0.55);
+
+                    // Haze along the skyline, and a darker foreground low down.
+                    float depth = clamp((skyline - uv.y) / max(skyline, 0.001), 0.0, 1.0);
+                    ground = mix(mix(mix(shelf, cream, 0.45), ground, 0.42), ground, smoothstep(0.0, 0.20, depth));
+                    ground *= mix(1.0, 0.84, smoothstep(0.40, 1.0, depth));
+
+                    color = mix(color, ground, smoothstep(0.06, -0.05, uv.y - skyline));
             }
 
             color *= mix(0.88, 1.04, mix(1.0, vignette, u.surface.y));

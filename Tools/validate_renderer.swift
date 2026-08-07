@@ -88,21 +88,21 @@ func makeValidationCases() -> [ValidationCase] {
     day.bruised = SIMD4(0.58, 0.60, 0.67, 1)
     day.smokeGold = SIMD4(0.20, 0.31, 0.19, 1)
 
-    // day-rifts and day-zenith carry their motion in motion.y and motion.z
+    // day-rifts and day-fields carry their motion in motion.y and motion.z
     // respectively; both are otherwise the same daylight palette.
     var rifts = day
     rifts.surface = SIMD4(0.55, 0.72, 6, 20 * 60)
     rifts.motion = SIMD4(1, 1.0 / (8 * 60), 0, 0)
 
-    var zenith = day
-    zenith.surface = SIMD4(0.55, 0.72, 7, 20 * 60)
-    zenith.motion = SIMD4(1, 0, .pi * 2 / (80 * 60), 0)
+    var fields = day
+    fields.surface = SIMD4(0.55, 0.72, 7, 20 * 60)
+    fields.motion = SIMD4(1, 1.0 / (6 * 60), 1.0 / (20 * 60), 0)
 
     return [
         ValidationCase(name: "night", uniforms: night, meanLuminanceBand: nil),
         ValidationCase(name: "day-horizon", uniforms: day, meanLuminanceBand: 0.30...0.80),
         ValidationCase(name: "day-rifts", uniforms: rifts, meanLuminanceBand: 0.30...0.85),
-        ValidationCase(name: "day-zenith", uniforms: zenith, meanLuminanceBand: 0.30...0.85)
+        ValidationCase(name: "day-fields", uniforms: fields, meanLuminanceBand: 0.25...0.80)
     ]
 }
 

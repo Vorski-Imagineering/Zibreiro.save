@@ -28,7 +28,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         case smokyCircle
         case dayHorizon
         case dayRifts
-        case dayZenith
+        case dayFields
 
         var slug: String {
             switch self {
@@ -39,7 +39,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             case .smokyCircle: return "smoky-circle"
             case .dayHorizon: return "day-horizon"
             case .dayRifts: return "day-rifts"
-            case .dayZenith: return "day-zenith"
+            case .dayFields: return "day-fields"
             }
         }
 
@@ -52,13 +52,13 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             case .smokyCircle: return 4
             case .dayHorizon: return 5
             case .dayRifts: return 6
-            case .dayZenith: return 7
+            case .dayFields: return 7
             }
         }
 
         var mode: Mode {
             switch self {
-            case .dayHorizon, .dayRifts, .dayZenith: return .day
+            case .dayHorizon, .dayRifts, .dayFields: return .day
             default: return .night
             }
         }
@@ -335,9 +335,10 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             // can run slower than day-horizon's without the frame feeling
             // fixed: the shearing layers carry the visible motion.
             duration = random(14 * 60, 40 * 60) * (Bool.random() ? 1 : -1)
-        } else if scenario == .dayZenith {
-            // Breathes the radial compression rather than moving a boundary.
-            duration = random(12 * 60, 35 * 60) * (Bool.random() ? 1 : -1)
+        } else if scenario == .dayFields {
+            // Settles the land masses against one another rather than moving a
+            // boundary, so it can run long without the frame feeling fixed.
+            duration = random(16 * 60, 45 * 60) * (Bool.random() ? 1 : -1)
         } else if scenario == .dayHorizon {
             // The night compositions move whole soft forms across the frame, so
             // a 10–200 minute sweep still leaves something to notice. This one
@@ -370,12 +371,13 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             // relative speeds stay fixed and only the overall pace varies.
             value.motion.y = random(1 / (11 * 60), 1 / (6 * 60))
             value.motion.z = 0
-        case .dayZenith:
-            // Rotation of the whole sheet in radians per second: one turn every
-            // 55–130 minutes. The edges travel furthest and set the felt speed,
-            // so this is far slower than it sounds.
-            value.motion.y = 0
-            value.motion.z = Float.pi * 2 / random(55 * 60, 130 * 60)
+        case .dayFields:
+            // The cloud shadow's lateral rate in frame widths per second — one
+            // crossing every 4–9 minutes. This is the composition's subject, so
+            // it is the fastest motion in any of the day scenarios.
+            value.motion.y = random(1 / (9 * 60), 1 / (4 * 60))
+            // The land masses' vertical settle, in frame heights per second.
+            value.motion.z = random(1 / (30 * 60), 1 / (14 * 60))
         default:
             value.motion.y = 0
             value.motion.z = 0
