@@ -116,18 +116,24 @@ laterally once every 5 to 12 minutes. Two frames 60 seconds apart differ by a
 mean of 9.4/255 with 92% of pixels changing, which is enough to be seen without
 being restless.
 
-### Pre-existing vertical flip
+### The vertical flip, fixed
 
-The output pass indexes the pigment texture with `read()`, whose origin is
-top-left, using `uv`, whose origin is bottom-left. The pigment pass is therefore
-presented vertically flipped. The four night compositions are close enough to
-vertically symmetric that this has never been visible; a sky-over-land
+`outputFragment` indexed the pigment texture with `read()`, whose origin is
+top-left, using `uv`, whose origin is bottom-left, so the pigment pass was
+presented upside down. The four night compositions are close enough to
+vertically symmetric that it had never been visible; a sky-over-land
 composition is not.
 
-Correcting the output pass would flip all four existing compositions, changing
-work the author is happy with, so it is left alone. The day branch instead works
-in screen space (`skyY = 1.0 - uv.y`) with a comment recording why. Fixing the
-flip properly and re-checking the night compositions is worth doing separately.
+The output pass now samples `float2(uv.x, 1.0 - uv.y)`. The night compositions
+were composed by eye against the flipped presentation, so `pigmentFragment`
+inverts `uv.y` — and `frag.y`, which drives the fine grain — for scenarios below
+`dayHorizon`, leaving them unchanged. Verified by rendering all four (plus
+`smokyCircle`) before and after: maximum per-channel deviation is 4/255 across
+every one, which is exactly the blue-noise dither amplitude and follows from the
+content being mirrored under a screen-indexed dither pattern. No compositional
+difference.
+
+Day compositions read `uv.y` as up, with no workaround.
 
 ### Uniform transport
 

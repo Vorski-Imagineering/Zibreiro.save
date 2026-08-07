@@ -50,7 +50,18 @@ float3 pigment(float3 a, float3 b, float x) {
 
 fragment float4 pigmentFragment(Raster in [[stage_in]], constant ZibreiroUniforms& u [[buffer(0)]]) {
     float2 frag = in.position.xy;
+    // outputFragment used to present this texture upside down. The four night
+    // compositions were composed by eye against that orientation, so they keep
+    // it and are unchanged by the fix; the day compositions, written after it,
+    // use the corrected one and read uv.y as up.
     float2 uv = in.uv;
+    if (u.surface.z < dayHorizon) {
+        uv.y = 1.0 - uv.y;
+        // frag drives the fine grain. Flipping it alongside uv keeps that grain
+        // locked to the composition exactly as it was, rather than to the
+        // screen, so the fix leaves the night compositions untouched.
+        frag.y = u.resolutionAndTime.y - frag.y;
+    }
     float2 p = uv; float aspect = u.resolutionAndTime.x / u.resolutionAndTime.y;
     p.x = (p.x - 0.5) * aspect + 0.5;
     // The circle silhouette stays in this stable coordinate space; global
@@ -88,13 +99,10 @@ fragment float4 pigmentFragment(Raster in [[stage_in]], constant ZibreiroUniform
     float vignette = smoothstep(0.96, 0.25, length((uv - 0.5) * float2(aspect, 1.0)));
 
     // The three day compositions share the light-composition conventions: they
-    // work in screen space because the output pass presents this texture
-    // vertically flipped (see day-horizon below), they read the palette slots
-    // with daylight meanings, and they mix linearly rather than through
-    // pigment(), whose 1.35 density exponent only muddies pale values.
+    // read the palette slots with daylight meanings, and they mix linearly
+    // rather than through pigment(), whose 1.35 density exponent exists to keep
+    // near-black endpoints from collapsing and only muddies pale values.
     if (u.surface.z == dayRifts || u.surface.z == dayZenith) {
-            float skyY = 1.0 - uv.y;
-            float2 sp = float2(p.x, 1.0 - p.y);
             float3 sky = u.baseDark.rgb;
             float3 cloud = u.deepRed.rgb;
             float3 cream = u.ember.rgb;
@@ -112,20 +120,20 @@ fragment float4 pigmentFragment(Raster in [[stage_in]], constant ZibreiroUniform
                     float drift = time * u.motion.y;
                     // A slight tilt keeps the strata off perfectly level, which
                     // is the difference between weather and a striped pattern.
-                    float tilt = (sp.x - 0.5) * 0.085;
-                    float band = skyY + tilt;
+                    float tilt = (p.x - 0.5) * 0.085;
+                    float band = uv.y + tilt;
                     // The sweep only nudges each stratum's vertical offset, and
                     // in differing directions, so they also slowly interleave.
-                    float lower = fbm(float2((sp.x + drift) * 1.05,
+                    float lower = fbm(float2((p.x + drift) * 1.05,
                                              (band + sweepProgress * 0.11) * 5.5) + seed * 0.01);
-                    float middle = fbm(float2((sp.x + drift * 1.9) * 1.7,
+                    float middle = fbm(float2((p.x + drift * 1.9) * 1.7,
                                               (band - sweepProgress * 0.08) * 8.5) + seed * 0.02);
-                    float upper = fbm(float2((sp.x + drift * 3.2) * 2.5,
+                    float upper = fbm(float2((p.x + drift * 3.2) * 2.5,
                                              (band + sweepProgress * 0.05) * 12.5) + seed * 0.03);
 
                     // Pale low in the frame, blue toward the top, so the rifts
                     // read as depth rather than as holes cut in a flat sheet.
-                    color = mix(mix(cream, sky, 0.45), sky, smoothstep(-0.10, 0.80, skyY));
+                    color = mix(mix(cream, sky, 0.45), sky, smoothstep(-0.10, 0.80, uv.y));
                     color = mix(color, mix(cloud, shelf, 0.40), smoothstep(0.46, 0.80, lower) * 0.80);
                     color = mix(color, cloud, smoothstep(0.52, 0.84, middle) * 0.60);
                     color = mix(color, mix(cloud, cream, 0.45), smoothstep(0.56, 0.88, upper) * 0.45);
@@ -133,7 +141,7 @@ fragment float4 pigmentFragment(Raster in [[stage_in]], constant ZibreiroUniform
                     // One broad bloom, drifting with the slowest stratum so the
                     // light appears to belong to the sky rather than the screen.
                     float2 bloom = float2(fract(0.5 + drift * 0.35) * aspect, 0.34 + sin(time * 0.007) * 0.06);
-                    float glow = 1.0 - smoothstep(0.0, 0.52, length((sp - bloom) * float2(0.65, 1.30)));
+                    float glow = 1.0 - smoothstep(0.0, 0.52, length((p - bloom) * float2(0.65, 1.30)));
                     color = mix(color, cream, glow * glow * 0.30);
             } else {
                     // day-zenith: the high sheet seen at a steep angle, its
@@ -148,7 +156,7 @@ fragment float4 pigmentFragment(Raster in [[stage_in]], constant ZibreiroUniform
                     // part that reads as depth.
                     float2 centre = float2(0.30 + sin(time * 0.0055 + seed * 0.01) * 0.16 * aspect,
                                            1.28 + cos(time * 0.0047 + 1.1) * 0.10);
-                    float2 q = rotate(sp - centre, time * u.motion.z);
+                    float2 q = rotate(p - centre, time * u.motion.z);
                     float radius = length(q);
                     // Compression grows with distance from that point. Because
                     // the point is off-frame the visible range never reaches
@@ -170,7 +178,7 @@ fragment float4 pigmentFragment(Raster in [[stage_in]], constant ZibreiroUniform
                     // on it, for the same reason the centre is off-frame.
                     float2 bloom = float2(0.72 + sin(time * 0.009 + seed * 0.02) * 0.16 * aspect,
                                           0.34 + cos(time * 0.007) * 0.09);
-                    float glow = 1.0 - smoothstep(0.0, 0.50, length((sp - bloom) * float2(0.80, 1.25)));
+                    float glow = 1.0 - smoothstep(0.0, 0.50, length((p - bloom) * float2(0.80, 1.25)));
                     color = mix(color, cream, glow * glow * 0.30);
             }
 
@@ -180,23 +188,10 @@ fragment float4 pigmentFragment(Raster in [[stage_in]], constant ZibreiroUniform
     }
 
     if (u.surface.z == dayHorizon) {
-            // day-horizon: the only light composition. Its palette slots carry
-            // daylight meanings — baseDark is sky blue, deepRed cloud white,
-            // ember the cream light break, ochre the gold land, bruised the
-            // grey-mauve cloud shelf, smokeGold the dark green foreground.
-            //
-            // Everything here mixes linearly rather than through pigment().
-            // That helper's 1.35 density exponent exists to keep near-black
-            // endpoints from collapsing; applied to pale values it only
-            // darkens and muddies them.
-            // The output pass indexes the pigment texture with read(), whose
-            // origin is top-left, using uv, whose origin is bottom-left, so
-            // the pipeline presents this texture vertically flipped. The other
-            // compositions are near enough vertically symmetric that it never
-            // showed. A sky-over-land composition is not, so it works in
-            // screen space: skyY is 0 at the bottom of the display, 1 at the top.
-            float skyY = 1.0 - uv.y;
-            float2 sp = float2(p.x, 1.0 - p.y);
+            // day-horizon: the first light composition. Its palette slots
+            // carry daylight meanings — baseDark is sky blue, deepRed cloud
+            // white, ember the cream light break, ochre the gold land, bruised
+            // the grey-mauve cloud shelf, smokeGold the dark green foreground.
 
             float horizon = mix(0.30, 0.56, sweepProgress)
                 + (fbm(float2(uv.x * 3.0, t * 0.30 + seed)) - 0.5) * 0.055;
@@ -214,7 +209,7 @@ fragment float4 pigmentFragment(Raster in [[stage_in]], constant ZibreiroUniform
             // no field parcelling, and no hard boundary anywhere. Everything is
             // a broad soft field, as in the night compositions, so it reads as
             // weather remembered rather than a landscape depicted.
-            float skyHeight = clamp((skyY - horizon) / max(1.0 - horizon, 0.001), 0.0, 1.0);
+            float skyHeight = clamp((uv.y - horizon) / max(1.0 - horizon, 0.001), 0.0, 1.0);
             float3 color = mix(mix(cream, sky, 0.62), sky, smoothstep(-0.15, 0.95, skyHeight));
 
             // Cloud: two broad, low-frequency masses drifting laterally at
@@ -227,39 +222,39 @@ fragment float4 pigmentFragment(Raster in [[stage_in]], constant ZibreiroUniform
             // of texture being scrolled.
             float cloudDrift = time * u.motion.y;
             float cloudRise = time * u.motion.z;
-            float upper = fbm(float2((sp.x + cloudDrift) * 1.5, (skyY - cloudRise) * 1.1)
+            float upper = fbm(float2((p.x + cloudDrift) * 1.5, (uv.y - cloudRise) * 1.1)
                               + float2(seed * 0.01, t * 0.20));
-            float lower = fbm(float2((sp.x + cloudDrift * 1.9) * 2.3, (skyY + cloudRise * 0.7) * 1.7)
+            float lower = fbm(float2((p.x + cloudDrift * 1.9) * 2.3, (uv.y + cloudRise * 0.7) * 1.7)
                               + float2(-seed * 0.02, -t * 0.15));
             float coverage = smoothstep(0.34, 0.74, upper * 0.60 + lower * 0.48);
             coverage *= mix(1.0, 0.55, smoothstep(0.40, 1.0, skyHeight));
             float3 cloudTone = mix(cloud, shelf, smoothstep(0.25, 0.85, lower) * 0.55);
-            color = mix(color, cloudTone, coverage * 0.85 * smoothstep(-0.05, 0.28, skyY - horizon));
+            color = mix(color, cloudTone, coverage * 0.85 * smoothstep(-0.05, 0.28, uv.y - horizon));
 
             // Light break: a broad warm bloom above the horizon whose centre
             // wanders slowly. Its falloff is wide enough to have no edge.
             float2 breakCentre = float2(0.5 + sin(time * 0.011 + seed * 0.01) * 0.24 * aspect,
                                         horizon + 0.30 + sin(time * 0.008 + 1.3) * 0.06);
-            float glow = 1.0 - smoothstep(0.0, 0.55, length((sp - breakCentre) * float2(0.70, 1.20)));
+            float glow = 1.0 - smoothstep(0.0, 0.55, length((p - breakCentre) * float2(0.70, 1.20)));
             color = mix(color, cream, glow * glow * 0.34);
 
             // Shelf: a wide, hazy grey-mauve gradient settling toward the
             // horizon rather than a band with an edge.
-            float shelfBand = smoothstep(0.24, -0.05, skyY - horizon);
+            float shelfBand = smoothstep(0.24, -0.05, uv.y - horizon);
             color = mix(color, mix(shelf, cloud, 0.20 + grainLarge * 0.30), shelfBand * 0.28);
 
             // Land: two broad fbm fields of gold and green at the same scale as
             // the cloud masses above, so the two halves feel like one painting.
-            float2 fieldSpace = float2(sp.x * 1.7, skyY * 2.4);
+            float2 fieldSpace = float2(p.x * 1.7, uv.y * 2.4);
             float fields = fbm(fieldSpace + float2(seed * 0.03, t * 0.35));
             float3 ground = mix(land, foreground, smoothstep(0.18, 0.82, fields));
             ground = mix(mix(shelf, ground, 0.62), ground,
-                         smoothstep(0.0, 0.42, horizon - skyY));
-            ground *= mix(1.0, 0.68, smoothstep(0.10, 1.0, clamp((horizon - skyY) / max(horizon, 0.001), 0.0, 1.0)));
+                         smoothstep(0.0, 0.42, horizon - uv.y));
+            ground *= mix(1.0, 0.68, smoothstep(0.10, 1.0, clamp((horizon - uv.y) / max(horizon, 0.001), 0.0, 1.0)));
             // The horizon is a wide painted transition, not a line. It is the
             // widest blend in the composition and the main reason the result
             // reads as two fields meeting rather than as ground and sky.
-            float horizonBlend = smoothstep(0.12, -0.10, skyY - horizon);
+            float horizonBlend = smoothstep(0.12, -0.10, uv.y - horizon);
             color = mix(color, ground, horizonBlend);
 
             // A far gentler vignette than the night compositions use; a heavy
@@ -404,8 +399,11 @@ fragment float4 outputFragment(
     // size. Sample it in normalized coordinates rather than indexing it with
     // the output drawable's pixels, which would otherwise read out of range
     // and turn the full-screen image black.
+    // read() indexes from the top-left; in.uv originates at the bottom-left.
+    // Sampling with in.uv directly presented the pigment pass upside down.
     uint2 pigmentSize = uint2(pigmentTexture.get_width(), pigmentTexture.get_height());
-    uint2 pixel = min(uint2(in.uv * float2(pigmentSize)), pigmentSize - uint2(1));
+    float2 sample = float2(in.uv.x, 1.0 - in.uv.y);
+    uint2 pixel = min(uint2(sample * float2(pigmentSize)), pigmentSize - uint2(1));
     float3 color = pigmentTexture.read(pixel).rgb;
 
     // Map the lowest six sRGB codes to true black while preserving hue in the
