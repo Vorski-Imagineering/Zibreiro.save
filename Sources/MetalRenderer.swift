@@ -331,9 +331,11 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         // Each non-circle composition chooses an easing curve for its shared
         // vertical sweep: smoothstep, sine, cubic, or quartic.
         value.motion.x = Float(Int.random(in: 0...3))
-        // day-horizon's cloud stipple crosses the frame laterally on its own
-        // clock, slower than the horizon sweep it sits above.
-        value.motion.y = scenario == .dayHorizon ? random(1 / (90 * 60), 1 / (40 * 60)) : 0
+        // day-horizon's cloud masses cross the frame laterally on their own
+        // clock, in frame widths per second. One width every 5–12 minutes is
+        // slow enough to stay calm but fast enough to be visible within a
+        // minute of watching, unlike the horizon sweep it sits above.
+        value.motion.y = scenario == .dayHorizon ? random(1 / (12 * 60), 1 / (5 * 60)) : 0
         let colors = palette.map(color)
         value.baseDark = colors[0]
         value.deepRed = colors[1]

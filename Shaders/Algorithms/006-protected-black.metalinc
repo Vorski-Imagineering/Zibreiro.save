@@ -115,57 +115,52 @@ fragment float4 pigmentFragment(Raster in [[stage_in]], constant ZibreiroUniform
             float3 shelf = u.bruised.rgb;
             float3 foreground = u.smokeGold.rgb;
 
-            // Sky: palest just above the horizon, deepening toward the zenith.
+            // The photograph supplies colour and tone only. Nothing here
+            // reconstructs its geometry: there is no perspective compression,
+            // no field parcelling, and no hard boundary anywhere. Everything is
+            // a broad soft field, as in the night compositions, so it reads as
+            // weather remembered rather than a landscape depicted.
             float skyHeight = clamp((skyY - horizon) / max(1.0 - horizon, 0.001), 0.0, 1.0);
-            float3 color = mix(mix(cream, sky, 0.40), sky, smoothstep(0.0, 0.80, skyHeight));
+            float3 color = mix(mix(cream, sky, 0.62), sky, smoothstep(-0.15, 0.95, skyHeight));
 
-            // Cloud stipple: a coarse mass gated by a much finer pebbling, the
-            // two drifting laterally at different rates. Both are compressed
-            // vertically and more so with height, which is what turns an even
-            // noise field into rows of altocumulus receding toward the horizon.
+            // Cloud: two broad, low-frequency masses drifting laterally at
+            // different rates. Deliberately wide smoothstep ranges — a narrow
+            // one would resolve the noise into individual clouds.
+            // motion.y is in frame widths per second, so the drift is applied
+            // to sp.x before each layer's frequency scaling rather than after.
             float cloudDrift = time * u.motion.y;
-            float perspective = 1.0 + skyHeight * 3.5;
-            float2 cloudSpace = float2(sp.x + cloudDrift, skyY * perspective);
-            float cloudMass = fbm(cloudSpace * float2(2.4 + grain * 0.7, 1.5) + float2(seed * 0.01, 0.0));
-            float pebble = fbm(float2(sp.x + cloudDrift * 1.8, skyY * perspective)
-                               * float2(16.0 + grain * 4.0, 9.0) + seed * 0.02);
-            float stipple = smoothstep(0.34, 0.62, cloudMass) * smoothstep(0.36, 0.68, pebble);
-            float sheet = smoothstep(0.52, 0.80, cloudMass);
-            float coverage = clamp(stipple * 0.85 + sheet * 0.55, 0.0, 1.0);
-            // Thins toward the zenith, as altocumulus does overhead, and fades
-            // out just above the horizon so the shelf below reads separately.
-            coverage *= mix(1.0, 0.45, smoothstep(0.55, 1.0, skyHeight));
-            float3 cloudTone = mix(cloud, mix(shelf, cloud, 0.5), smoothstep(0.30, 0.80, 1.0 - pebble));
-            color = mix(color, cloudTone, coverage * smoothstep(0.0, 0.09, skyY - horizon));
+            float upper = fbm(float2((sp.x + cloudDrift) * 1.5, skyY * 1.1) + float2(seed * 0.01, t * 0.20));
+            float lower = fbm(float2((sp.x + cloudDrift * 1.9) * 2.3, skyY * 1.7) + float2(-seed * 0.02, -t * 0.15));
+            float coverage = smoothstep(0.34, 0.74, upper * 0.60 + lower * 0.48);
+            coverage *= mix(1.0, 0.55, smoothstep(0.40, 1.0, skyHeight));
+            float3 cloudTone = mix(cloud, shelf, smoothstep(0.25, 0.85, lower) * 0.55);
+            color = mix(color, cloudTone, coverage * 0.85 * smoothstep(-0.05, 0.28, skyY - horizon));
 
-            // Light break: a broad warm patch above the horizon whose centre
-            // wanders slowly, standing in for sun through a gap in the sheet.
-            float2 breakCentre = float2(0.5 + sin(time * 0.011 + seed * 0.01) * 0.22 * aspect,
-                                        horizon + 0.14 + sin(time * 0.008 + 1.3) * 0.035);
-            float glow = 1.0 - smoothstep(0.0, 0.30, length((sp - breakCentre) * float2(0.80, 1.45)));
-            color = mix(color, cream, glow * 0.60 * smoothstep(0.0, 0.04, skyY - horizon));
+            // Light break: a broad warm bloom above the horizon whose centre
+            // wanders slowly. Its falloff is wide enough to have no edge.
+            float2 breakCentre = float2(0.5 + sin(time * 0.011 + seed * 0.01) * 0.24 * aspect,
+                                        horizon + 0.30 + sin(time * 0.008 + 1.3) * 0.06);
+            float glow = 1.0 - smoothstep(0.0, 0.55, length((sp - breakCentre) * float2(0.70, 1.20)));
+            color = mix(color, cream, glow * glow * 0.34);
 
-            // Shelf: a soft grey-mauve band hugging the horizon from above,
-            // with an irregular painted upper edge rather than a ramp.
-            float shelfEdge = 0.085 + (fbm(float2(sp.x * 4.5, t * 0.25 + seed)) - 0.5) * 0.045;
-            float shelfBand = smoothstep(shelfEdge, shelfEdge * 0.35, skyY - horizon)
-                * smoothstep(-0.03, 0.005, skyY - horizon);
-            color = mix(color, mix(shelf, cloud, 0.25 + grainLarge * 0.25), shelfBand * 0.75);
+            // Shelf: a wide, hazy grey-mauve gradient settling toward the
+            // horizon rather than a band with an edge.
+            float shelfBand = smoothstep(0.24, -0.05, skyY - horizon);
+            color = mix(color, mix(shelf, cloud, 0.20 + grainLarge * 0.30), shelfBand * 0.28);
 
-            // Land: an fbm patchwork of gold and green. Its cells stretch
-            // horizontally and compress with distance, reading as fields.
-            float landDepth = clamp((horizon - skyY) / max(horizon, 0.001), 0.0, 1.0);
-            float landPerspective = 1.0 + (1.0 - landDepth) * 5.0;
-            float2 fieldSpace = float2(sp.x * 3.2, skyY * landPerspective * 2.2);
-            float fields = fbm(fieldSpace + float2(seed * 0.03, t * 0.4));
-            float parcels = fbm(fieldSpace * 2.6 + float2(-seed * 0.02, 0.0));
-            float3 ground = mix(land, foreground, smoothstep(0.32, 0.70, fields));
-            ground = mix(ground, mix(ground, foreground, 0.55), smoothstep(0.45, 0.75, parcels) * 0.5);
-            // Haze where the fields meet the horizon, and a darker foreground
-            // at the very bottom edge.
-            ground = mix(mix(shelf, ground, 0.40), ground, smoothstep(0.0, 0.20, landDepth));
-            ground *= mix(1.0, 0.55, smoothstep(0.40, 1.0, landDepth));
-            color = mix(color, ground, smoothstep(0.010, -0.010, skyY - horizon));
+            // Land: two broad fbm fields of gold and green at the same scale as
+            // the cloud masses above, so the two halves feel like one painting.
+            float2 fieldSpace = float2(sp.x * 1.7, skyY * 2.4);
+            float fields = fbm(fieldSpace + float2(seed * 0.03, t * 0.35));
+            float3 ground = mix(land, foreground, smoothstep(0.18, 0.82, fields));
+            ground = mix(mix(shelf, ground, 0.62), ground,
+                         smoothstep(0.0, 0.42, horizon - skyY));
+            ground *= mix(1.0, 0.68, smoothstep(0.10, 1.0, clamp((horizon - skyY) / max(horizon, 0.001), 0.0, 1.0)));
+            // The horizon is a wide painted transition, not a line. It is the
+            // widest blend in the composition and the main reason the result
+            // reads as two fields meeting rather than as ground and sky.
+            float horizonBlend = smoothstep(0.12, -0.10, skyY - horizon);
+            color = mix(color, ground, horizonBlend);
 
             // A far gentler vignette than the night compositions use; a heavy
             // one reads as a defect against a pale sky rather than as depth.

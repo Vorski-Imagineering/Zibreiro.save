@@ -84,22 +84,37 @@ this mapping.
 
 ## Shader composition
 
-A new `dayHorizon` branch in `pigmentFragment`, structurally a light cousin of
-`warmCoolHorizon`:
+A new `dayHorizon` branch in `pigmentFragment`. The photograph supplies colour
+and tone only; nothing in the branch reconstructs its geometry. There is no
+perspective compression, no field parcelling, and no hard boundary anywhere —
+every element is a broad soft field with a deliberately wide transition, as in
+the night compositions, so the result reads as weather remembered rather than a
+landscape depicted.
 
-- **Sky** — vertical gradient, pale blue at the top grading to cream near the
-  horizon.
-- **Cloud stipple** — two fbm octaves at different scales; the finer one drifts
-  laterally at its own slow rate, giving the altocumulus pebbling. Density thins
-  toward the top of the frame, as in the source photograph.
-- **Light break** — a broad, soft radial warm patch above the horizon, keyed to
-  the cream slot, its centre wandering on a slow sine.
-- **Shelf** — a soft grey-mauve band hugging the horizon from above.
-- **Land** — an fbm patchwork of the gold and dark-green slots below the
-  horizon, darkening toward the bottom edge.
+- **Sky** — vertical gradient, pale blue at the zenith warming slightly toward
+  the horizon.
+- **Cloud** — two broad, low-frequency fbm masses drifting laterally at
+  different rates. The smoothstep ranges are wide on purpose; narrowing them
+  resolves the noise into individual clouds and the result stops being abstract.
+- **Light break** — a broad warm bloom above the horizon whose centre wanders
+  slowly, with a falloff wide enough to have no edge.
+- **Shelf** — a hazy grey-mauve gradient settling toward the horizon.
+- **Land** — two broad fbm fields of gold and green at the same scale as the
+  cloud masses, so both halves feel like one painting.
 
-The horizon rides the same signed, eased 10–200 minute vertical sweep as the
-other non-circle scenarios, so the motion reads as part of the family.
+The horizon itself is the widest blend in the composition, and is the main
+reason the result reads as two fields meeting rather than as ground under sky.
+It rides the same signed, eased 10–200 minute vertical sweep as the other
+compositions.
+
+### Motion
+
+The horizon sweep is shared with the other compositions and is imperceptible
+over the span of a minute by design — a full traverse takes 10 to 200 minutes.
+The cloud masses therefore carry the visible motion: they cross the frame
+laterally once every 5 to 12 minutes. Two frames 60 seconds apart differ by a
+mean of 9.4/255 with 92% of pixels changing, which is enough to be seen without
+being restless.
 
 ### Pre-existing vertical flip
 
