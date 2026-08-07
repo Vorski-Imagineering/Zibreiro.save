@@ -38,6 +38,8 @@ constant float warmCoolHorizon = 2.0;
 constant float stackedStrata = 3.0;
 constant float smokyCircle = 4.0;
 constant float dayHorizon = 5.0;
+constant float dayRifts = 6.0;
+constant float dayZenith = 7.0;
 float3 pigment(float3 a, float3 b, float x) {
     // Algorithm 001 squared both already-dark sRGB endpoints, collapsing most
     // shadow variation into very few display codes. A 1.35 density exponent
@@ -84,6 +86,98 @@ fragment float4 pigmentFragment(Raster in [[stage_in]], constant ZibreiroUniform
     float middle = softRect(p, float2(0.5, middleCenter), float2(u.widthsAndTopHeight.y, u.heightsAndMaterial.x), softness * 1.08);
     float lower = softRect(p, float2(0.5, lowerCenter), float2(u.widthsAndTopHeight.z, u.heightsAndMaterial.y), softness * 1.12);
     float vignette = smoothstep(0.96, 0.25, length((uv - 0.5) * float2(aspect, 1.0)));
+
+    // The three day compositions share the light-composition conventions: they
+    // work in screen space because the output pass presents this texture
+    // vertically flipped (see day-horizon below), they read the palette slots
+    // with daylight meanings, and they mix linearly rather than through
+    // pigment(), whose 1.35 density exponent only muddies pale values.
+    if (u.surface.z == dayRifts || u.surface.z == dayZenith) {
+            float skyY = 1.0 - uv.y;
+            float2 sp = float2(p.x, 1.0 - p.y);
+            float3 sky = u.baseDark.rgb;
+            float3 cloud = u.deepRed.rgb;
+            float3 cream = u.ember.rgb;
+            float3 shelf = u.bruised.rgb;
+            float3 color;
+
+            if (u.surface.z == dayRifts) {
+                    // day-rifts: no horizon and no ground. Three near-horizontal
+                    // strata shear past one another at fixed relative speeds.
+                    // Where they happen to misalign, a rift of open sky widens
+                    // and closes again — the long torn gaps in the source sky,
+                    // with the shearing rather than any single form as the
+                    // subject. motion.y is the slowest stratum's rate in frame
+                    // widths per second; the others are multiples of it.
+                    float drift = time * u.motion.y;
+                    // A slight tilt keeps the strata off perfectly level, which
+                    // is the difference between weather and a striped pattern.
+                    float tilt = (sp.x - 0.5) * 0.085;
+                    float band = skyY + tilt;
+                    // The sweep only nudges each stratum's vertical offset, and
+                    // in differing directions, so they also slowly interleave.
+                    float lower = fbm(float2((sp.x + drift) * 1.05,
+                                             (band + sweepProgress * 0.11) * 5.5) + seed * 0.01);
+                    float middle = fbm(float2((sp.x + drift * 1.9) * 1.7,
+                                              (band - sweepProgress * 0.08) * 8.5) + seed * 0.02);
+                    float upper = fbm(float2((sp.x + drift * 3.2) * 2.5,
+                                             (band + sweepProgress * 0.05) * 12.5) + seed * 0.03);
+
+                    // Pale low in the frame, blue toward the top, so the rifts
+                    // read as depth rather than as holes cut in a flat sheet.
+                    color = mix(mix(cream, sky, 0.45), sky, smoothstep(-0.10, 0.80, skyY));
+                    color = mix(color, mix(cloud, shelf, 0.40), smoothstep(0.46, 0.80, lower) * 0.80);
+                    color = mix(color, cloud, smoothstep(0.52, 0.84, middle) * 0.60);
+                    color = mix(color, mix(cloud, cream, 0.45), smoothstep(0.56, 0.88, upper) * 0.45);
+
+                    // One broad bloom, drifting with the slowest stratum so the
+                    // light appears to belong to the sky rather than the screen.
+                    float2 bloom = float2(fract(0.5 + drift * 0.35) * aspect, 0.34 + sin(time * 0.007) * 0.06);
+                    float glow = 1.0 - smoothstep(0.0, 0.52, length((sp - bloom) * float2(0.65, 1.30)));
+                    color = mix(color, cream, glow * glow * 0.30);
+            } else {
+                    // day-zenith: the high sheet seen at a steep angle, its
+                    // cells broad near the viewer and compressing toward the
+                    // point they converge on.
+                    //
+                    // That convergence point sits outside the frame, above the
+                    // top edge and off to one side. Centring it produced a
+                    // bullseye — a disc of open sky ringed by cloud — which is
+                    // a target rather than a sky. Keeping it out of view leaves
+                    // only the gradient of scale across the frame, which is the
+                    // part that reads as depth.
+                    float2 centre = float2(0.30 + sin(time * 0.0055 + seed * 0.01) * 0.16 * aspect,
+                                           1.28 + cos(time * 0.0047 + 1.1) * 0.10);
+                    float2 q = rotate(sp - centre, time * u.motion.z);
+                    float radius = length(q);
+                    // Compression grows with distance from that point. Because
+                    // the point is off-frame the visible range never reaches
+                    // the smooth centre, so no ring forms anywhere on screen.
+                    float compression = mix(0.55, 0.95, sweepProgress);
+                    float2 zq = q * (0.30 + dot(q, q) * compression) * 3.4;
+                    float sheet = fbm(zq + float2(seed * 0.02, t * 0.30));
+                    float texture = fbm(zq * 2.2 - float2(t * 0.22, seed * 0.01));
+
+                    // Deeper blue nearest the convergence, paling away from it.
+                    // A shallow ramp over the visible radius band only, so the
+                    // gradient never closes into a circle.
+                    color = mix(sky, mix(sky, cream, 0.60), smoothstep(0.60, 1.55, radius));
+                    float coverage = smoothstep(0.36, 0.72, sheet * 0.66 + texture * 0.40);
+                    color = mix(color, mix(cloud, shelf, smoothstep(0.30, 0.82, texture) * 0.50),
+                                coverage * 0.88);
+
+                    // The break is placed away from the convergence rather than
+                    // on it, for the same reason the centre is off-frame.
+                    float2 bloom = float2(0.72 + sin(time * 0.009 + seed * 0.02) * 0.16 * aspect,
+                                          0.34 + cos(time * 0.007) * 0.09);
+                    float glow = 1.0 - smoothstep(0.0, 0.50, length((sp - bloom) * float2(0.80, 1.25)));
+                    color = mix(color, cream, glow * glow * 0.30);
+            }
+
+            color *= mix(0.88, 1.04, mix(1.0, vignette, u.surface.y));
+            color += (grainFine - 0.5) * (0.008 + grain * 0.014) + (paper - 0.5) * 0.014;
+            return float4(clamp(pow(max(color, 0.0), float3(0.98)), 0.0, 1.0), 1.0);
+    }
 
     if (u.surface.z == dayHorizon) {
             // day-horizon: the only light composition. Its palette slots carry

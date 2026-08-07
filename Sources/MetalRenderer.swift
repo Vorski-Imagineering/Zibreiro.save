@@ -27,6 +27,8 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         case stackedStrata
         case smokyCircle
         case dayHorizon
+        case dayRifts
+        case dayZenith
 
         var slug: String {
             switch self {
@@ -36,6 +38,8 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             case .stackedStrata: return "stacked-strata"
             case .smokyCircle: return "smoky-circle"
             case .dayHorizon: return "day-horizon"
+            case .dayRifts: return "day-rifts"
+            case .dayZenith: return "day-zenith"
             }
         }
 
@@ -47,12 +51,14 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             case .stackedStrata: return 3
             case .smokyCircle: return 4
             case .dayHorizon: return 5
+            case .dayRifts: return 6
+            case .dayZenith: return 7
             }
         }
 
         var mode: Mode {
             switch self {
-            case .dayHorizon: return .day
+            case .dayHorizon, .dayRifts, .dayZenith: return .day
             default: return .night
             }
         }
@@ -324,6 +330,14 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             // rather than placement, provide its per-run variation.
             value.placement = SIMD4(random(0, 1000), 0.5, 0.5, random(0, 1))
             duration = random(5 * 60, 30 * 60)
+        } else if scenario == .dayRifts {
+            // The sweep only nudges the strata's vertical offsets here, so it
+            // can run slower than day-horizon's without the frame feeling
+            // fixed: the shearing layers carry the visible motion.
+            duration = random(14 * 60, 40 * 60) * (Bool.random() ? 1 : -1)
+        } else if scenario == .dayZenith {
+            // Breathes the radial compression rather than moving a boundary.
+            duration = random(12 * 60, 35 * 60) * (Bool.random() ? 1 : -1)
         } else if scenario == .dayHorizon {
             // The night compositions move whole soft forms across the frame, so
             // a 10–200 minute sweep still leaves something to notice. This one
@@ -339,13 +353,33 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         // Each non-circle composition chooses an easing curve for its shared
         // vertical sweep: smoothstep, sine, cubic, or quartic.
         value.motion.x = Float(Int.random(in: 0...3))
-        // day-horizon's cloud masses cross the frame laterally on their own
-        // clock, in frame widths per second — one width every 3–7 minutes.
-        value.motion.y = scenario == .dayHorizon ? random(1 / (7 * 60), 1 / (3 * 60)) : 0
-        // Their vertical rise and fall, in frame heights per second. Kept well
-        // under the lateral rate: clouds that climb as fast as they travel read
-        // as a scrolling texture rather than as weather.
-        value.motion.z = scenario == .dayHorizon ? random(1 / (26 * 60), 1 / (11 * 60)) : 0
+        // motion.y and motion.z carry the day scenarios' own motion. Their
+        // meaning is per scenario and each shader branch documents its own.
+        switch scenario {
+        case .dayHorizon:
+            // Lateral cloud drift in frame widths per second — one width every
+            // 3–7 minutes — and the vertical rise and fall in frame heights per
+            // second. The vertical rate stays well under the lateral one:
+            // clouds that climb as fast as they travel read as a scrolling
+            // texture rather than as weather.
+            value.motion.y = random(1 / (7 * 60), 1 / (3 * 60))
+            value.motion.z = random(1 / (26 * 60), 1 / (11 * 60))
+        case .dayRifts:
+            // The slowest stratum's lateral rate, in frame widths per second.
+            // The shader scales the faster layers off this one, so their
+            // relative speeds stay fixed and only the overall pace varies.
+            value.motion.y = random(1 / (11 * 60), 1 / (6 * 60))
+            value.motion.z = 0
+        case .dayZenith:
+            // Rotation of the whole sheet in radians per second: one turn every
+            // 55–130 minutes. The edges travel furthest and set the felt speed,
+            // so this is far slower than it sounds.
+            value.motion.y = 0
+            value.motion.z = Float.pi * 2 / random(55 * 60, 130 * 60)
+        default:
+            value.motion.y = 0
+            value.motion.z = 0
+        }
         let colors = palette.map(color)
         value.baseDark = colors[0]
         value.deepRed = colors[1]
