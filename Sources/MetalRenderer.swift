@@ -89,6 +89,9 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     private var reportedMissingCommandBuffer = false
     private var submittedFrameCount: UInt64 = 0
     private weak var attachedView: MTKView?
+    // The slug of the composition currently being painted, for the name overlay.
+    private(set) var currentScenarioName: String
+    private(set) var currentModeIsDay: Bool
     private let completionLock = NSLock()
     private var reportedFirstCompletion = false
 
@@ -132,7 +135,11 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         outputDescriptor.colorAttachments[0].pixelFormat = .rgba16Float
         outputPipeline = try device.makeRenderPipelineState(descriptor: outputDescriptor)
         blueNoiseTexture = try Self.makeBlueNoiseTexture(device: device, bundle: bundle)
-        uniforms = Self.makeComposition(mode: Self.currentMode(for: nil))
+        let initialMode = Self.currentMode(for: nil)
+        let initial = Self.makeComposition(mode: initialMode)
+        uniforms = initial.uniforms
+        currentScenarioName = initial.scenario.slug
+        currentModeIsDay = initialMode == .day
         super.init()
         Self.logger.notice("renderer initialized successfully build=\(build, privacy: .public)")
     }
@@ -147,7 +154,10 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         // change part way through a session takes effect at the next
         // composition boundary instead of mid-paint.
         let mode = Self.currentMode(for: attachedView)
-        uniforms = Self.makeComposition(mode: mode)
+        let composition = Self.makeComposition(mode: mode)
+        uniforms = composition.uniforms
+        currentScenarioName = composition.scenario.slug
+        currentModeIsDay = mode == .day
         startedAt = ProcessInfo.processInfo.systemUptime
         Self.logger.notice("new composition scenario=\(Int(self.uniforms.surface.z)) mode=\(mode == .day ? "day" : "night", privacy: .public) durationSeconds=\(abs(self.uniforms.surface.w)) curve=\(Int(self.uniforms.motion.x))")
     }
@@ -279,7 +289,10 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         Self.logger.notice("first frame completed status=\(commandBuffer.status.rawValue) presentedTime=\(drawable.presentedTime)")
     }
 
-    static func makeComposition(mode: Mode, forcing forcedScenario: Scenario? = nil) -> ZibreiroUniforms {
+    // The scenario is returned alongside the uniforms so callers can name the
+    // composition without re-deriving it from the transport value.
+    static func makeComposition(mode: Mode, forcing forcedScenario: Scenario? = nil)
+        -> (uniforms: ZibreiroUniforms, scenario: Scenario) {
         func random(_ lower: Float, _ upper: Float) -> Float { Float.random(in: lower...upper) }
         func color(_ base: SIMD3<Float>) -> SIMD4<Float> {
             SIMD4(max(0.005, min(0.95, base.x + random(-0.035, 0.035))),
@@ -398,7 +411,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             value.ember = colors[primaryIndex]
             value.smokeGold = colors[accentIndex]
         }
-        return value
+        return (value, scenario)
     }
 
     private static func makeBlueNoiseTexture(device: MTLDevice, bundle: Bundle) throws -> MTLTexture {

@@ -11,6 +11,10 @@ final class ZibreiroScreenSaverView: ScreenSaverView {
     private static let previewMaximumDimension: CGFloat = 1024
     private static let saverMaximumDimension: CGFloat = 2560
     private static let logger = Logger(subsystem: "com.example.Zibreiro", category: "lifecycle")
+    // Names each composition on screen as it starts, so a composition can be
+    // identified without reading the log. Set to false to remove the overlay.
+    private static let showsCompositionName = true
+    private static let compositionNameFadeSeconds: TimeInterval = 5
     // Stop notifications apply to the dedicated legacy host process, not to
     // one particular view. New views can arrive during the two-second exit
     // transition, so they must inherit the process-wide stopping state.
@@ -21,6 +25,7 @@ final class ZibreiroScreenSaverView: ScreenSaverView {
     private var metalView: MTKView?
     private var renderer: MetalRenderer?
     private var lifecycleObservers: [NSObjectProtocol] = []
+    private var compositionNameLayer: CATextLayer?
 
     override init?(frame: NSRect, isPreview: Bool) {
         // legacyScreenSaver has shipped regressions where isPreview is wrong.
@@ -97,6 +102,7 @@ final class ZibreiroScreenSaverView: ScreenSaverView {
         configureRendererIfNeeded()
         if isNewStart {
             renderer?.startNewComposition()
+            showCompositionName()
         }
         metalView?.draw()
     }
@@ -257,6 +263,52 @@ final class ZibreiroScreenSaverView: ScreenSaverView {
         }
     }
 
+    // The overlay is a CATextLayer rather than a subview so it composites above
+    // the MTKView without taking part in layout, and so the fade is a Core
+    // Animation property animation that needs no frame-by-frame involvement
+    // from the renderer.
+    private func showCompositionName() {
+        guard Self.showsCompositionName, let renderer else { return }
+        removeCompositionName()
+        guard let hostLayer = layer else { return }
+
+        let text = CATextLayer()
+        text.string = renderer.currentScenarioName
+        text.font = "Menlo" as CFTypeRef
+        text.fontSize = isPreviewMode ? 11 : 34
+        text.alignmentMode = .center
+        text.truncationMode = .none
+        text.contentsScale = window?.backingScaleFactor ?? 2
+        // Dark type on the light compositions, light type on the dark ones.
+        text.foregroundColor = renderer.currentModeIsDay
+            ? NSColor(white: 0.10, alpha: 0.75).cgColor
+            : NSColor(white: 0.95, alpha: 0.70).cgColor
+        let height = text.fontSize * 1.5
+        text.frame = CGRect(x: 0, y: bounds.midY - height / 2, width: bounds.width, height: height)
+        // AppKit reorders sublayers to match subview order during layout, which
+        // would otherwise put the MTKView's layer over this one. zPosition is
+        // independent of sublayer order and survives that.
+        text.zPosition = 1000
+        hostLayer.addSublayer(text)
+        compositionNameLayer = text
+
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1.0
+        fade.toValue = 0.0
+        fade.duration = Self.compositionNameFadeSeconds
+        fade.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        // The layer holds at zero once the animation completes rather than
+        // snapping back to full opacity, which is CATextLayer's default.
+        text.opacity = 0
+        text.add(fade, forKey: "fade")
+        Self.logger.notice("composition name shown name=\(renderer.currentScenarioName, privacy: .public)")
+    }
+
+    private func removeCompositionName() {
+        compositionNameLayer?.removeFromSuperlayer()
+        compositionNameLayer = nil
+    }
+
     private func updateDrawableSize() {
         guard let metalView else { return }
         updateDrawableSize(for: metalView)
@@ -293,5 +345,6 @@ final class ZibreiroScreenSaverView: ScreenSaverView {
         metalView?.releaseDrawables()
         metalView?.removeFromSuperview()
         metalView = nil
+        removeCompositionName()
     }
 }
