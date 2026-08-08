@@ -21,7 +21,7 @@ sweep.
 
 - `.night` — `originalForms`, `twoBands`, `warmCoolHorizon`, `stackedStrata`,
   `smokyCircle`
-- `.day` — `dayHorizon`, `dayRifts`, `dayFields`
+- `.day` — `dayHorizon`, `dayFog`, `dayFields`
 
 Selection is exclusive: a light system appearance draws only `.day` scenarios, a
 dark appearance only `.night` ones. macOS "Auto" appearance already flips at
@@ -38,10 +38,20 @@ The effective pool is therefore:
 Scenario.allCases.filter { $0.mode == mode && $0 != .smokyCircle }
 ```
 
-`day-rifts` is sky alone: three near-horizontal strata shearing past one
-another, with rifts of open sky widening and closing where they misalign.
 `day-fields` is the land, with the sky kept to a strip along the top and a broad
 cloud shadow crossing the ground as its subject.
+
+`day-fog` comes from a second photograph — a hillside under thick fog — and is
+mostly a near-featureless pale field, with a treeline low in it and a warm band
+of dry grass along the bottom. Its subject is visibility rather than form:
+nothing travels across the frame, the fog thickens and thins once every 5 to 11
+minutes, and the treeline dissolves and returns with it. It has its own grey and
+rust palette families, since the blue-sky day families do not suit it.
+
+It replaced `day-rifts`, which was three near-horizontal cloud strata shearing
+past one another. That composition was removed as unwanted: with `day-horizon`
+already giving the sky two thirds of the frame, a second sky-only composition
+made the day rotation feel like weather and little else.
 
 A fourth composition, `day-zenith`, was built and removed. It looked straight up
 at a sheet converging on a point, rotating slowly. Rotation about a point

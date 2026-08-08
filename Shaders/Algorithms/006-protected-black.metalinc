@@ -38,7 +38,7 @@ constant float warmCoolHorizon = 2.0;
 constant float stackedStrata = 3.0;
 constant float smokyCircle = 4.0;
 constant float dayHorizon = 5.0;
-constant float dayRifts = 6.0;
+constant float dayFog = 6.0;
 constant float dayFields = 7.0;
 float3 pigment(float3 a, float3 b, float x) {
     // Algorithm 001 squared both already-dark sRGB endpoints, collapsing most
@@ -102,7 +102,7 @@ fragment float4 pigmentFragment(Raster in [[stage_in]], constant ZibreiroUniform
     // read the palette slots with daylight meanings, and they mix linearly
     // rather than through pigment(), whose 1.35 density exponent exists to keep
     // near-black endpoints from collapsing and only muddies pale values.
-    if (u.surface.z == dayRifts || u.surface.z == dayFields) {
+    if (u.surface.z == dayFog || u.surface.z == dayFields) {
             float3 sky = u.baseDark.rgb;
             float3 cloud = u.deepRed.rgb;
             float3 cream = u.ember.rgb;
@@ -111,43 +111,81 @@ fragment float4 pigmentFragment(Raster in [[stage_in]], constant ZibreiroUniform
             float3 foreground = u.smokeGold.rgb;
             float3 color;
 
-            if (u.surface.z == dayRifts) {
-                    // day-rifts: no horizon and no ground. Three near-horizontal
-                    // strata shear past one another at fixed relative speeds.
-                    // Where they happen to misalign, a rift of open sky widens
-                    // and closes again — the long torn gaps in the source sky,
-                    // with the shearing rather than any single form as the
-                    // subject. motion.y is the slowest stratum's rate in frame
-                    // widths per second; the others are multiples of it.
+            if (u.surface.z == dayFog) {
+                    // day-fog: a hillside under thick fog. Most of the frame is
+                    // a near-featureless pale field; a treeline sits low in it,
+                    // dissolving and reappearing; a warm band of dry grass holds
+                    // the bottom edge.
+                    //
+                    // The subject is visibility, not form. Nothing here travels
+                    // across the frame the way the other compositions do — the
+                    // fog thickens and thins, and the treeline comes and goes
+                    // with it. motion.z is that breathing in radians per second
+                    // and motion.y a slow lateral drift of the veil itself.
+                    //
+                    // Palette slots read as fog here: baseDark is the grey aloft,
+                    // deepRed the luminous pale, ember the warm cast in the
+                    // veil, ochre the dry grass, bruised the vegetation,
+                    // smokeGold the earth beneath it.
+                    float3 fogAloft = sky;
+                    float3 fogPale = cloud;
+                    float3 warmth = cream;
+                    float3 grass = land;
+                    float3 scrub = shelf;
+                    float3 earth = foreground;
+
+                    float density = 0.5 - 0.5 * cos(time * u.motion.z + seed * 0.01);
+                    density = smoothstep(0.0, 1.0, density);
+
                     float drift = time * u.motion.y;
-                    // A slight tilt keeps the strata off perfectly level, which
-                    // is the difference between weather and a striped pattern.
-                    float tilt = (p.x - 0.5) * 0.085;
-                    float band = uv.y + tilt;
-                    // The sweep only nudges each stratum's vertical offset, and
-                    // in differing directions, so they also slowly interleave.
-                    float lower = fbm(float2((p.x + drift) * 1.05,
-                                             (band + sweepProgress * 0.11) * 5.5) + seed * 0.01);
-                    float middle = fbm(float2((p.x + drift * 1.9) * 1.7,
-                                              (band - sweepProgress * 0.08) * 8.5) + seed * 0.02);
-                    float upper = fbm(float2((p.x + drift * 3.2) * 2.5,
-                                             (band + sweepProgress * 0.05) * 12.5) + seed * 0.03);
+                    // Deliberately one low-frequency octave band. Fog has almost
+                    // no structure, and giving it any makes it read as cloud.
+                    float veil = fbm(float2((p.x + drift) * 0.75, uv.y * 0.9) + seed * 0.02);
 
-                    // Pale low in the frame, blue toward the top, so the rifts
-                    // read as depth rather than as holes cut in a flat sheet.
-                    color = mix(mix(cream, sky, 0.45), sky, smoothstep(-0.10, 0.80, uv.y));
-                    color = mix(color, mix(cloud, shelf, 0.40), smoothstep(0.46, 0.80, lower) * 0.80);
-                    color = mix(color, cloud, smoothstep(0.52, 0.84, middle) * 0.60);
-                    color = mix(color, mix(cloud, cream, 0.45), smoothstep(0.56, 0.88, upper) * 0.45);
+                    // The field: palest low, where the fog is lit from beyond,
+                    // greying with height. This gradient is nearly the whole
+                    // composition, so it stays shallow.
+                    color = mix(fogPale, fogAloft, smoothstep(0.10, 1.05, uv.y));
+                    color = mix(color, mix(color, warmth, 0.30), veil * 0.35);
 
-                    // One broad bloom, drifting with the slowest stratum so the
-                    // light appears to belong to the sky rather than the screen.
-                    float2 bloom = float2(fract(0.5 + drift * 0.35) * aspect, 0.34 + sin(time * 0.007) * 0.06);
-                    float glow = 1.0 - smoothstep(0.0, 0.52, length((p - bloom) * float2(0.65, 1.30)));
-                    color = mix(color, cream, glow * glow * 0.30);
+                    // The treeline. Its silhouette is irregular at two scales —
+                    // a broad mass with individual crowns standing above it.
+                    float grassTop = mix(0.24, 0.31, sweepProgress);
+                    float crowns = fbm(float2(p.x * 3.1 + seed * 0.03, 0.0)) * 0.10
+                        + fbm(float2(p.x * 8.0 - seed * 0.02, 1.7)) * 0.045;
+                    float treeTop = grassTop + 0.05 + crowns;
+                    float tree = smoothstep(treeTop, treeTop - 0.055, uv.y);
+                    // Thicker fog erases it. At full density only the faintest
+                    // suggestion is left, which is the state the photograph is
+                    // closest to, and thin fog brings it most of the way back.
+                    float visibility = mix(0.85, 0.16, density);
+                    // Whatever remains is fog-coloured rather than dark: distance
+                    // desaturates toward the veil instead of merely dimming.
+                    float3 treeTone = mix(scrub, color, mix(0.30, 0.80, density));
+                    color = mix(color, treeTone, tree * visibility);
+
+                    // Dry grass. The one warm, textured thing in the frame, and
+                    // the only part fog does not take, so it anchors the image.
+                    // Dry grass is fine and vertical, so the noise is stretched
+                    // that way: high frequency across the frame, low up it.
+                    // Sampling it near-square instead gives horizontal blobs.
+                    float blades = fbm(float2(p.x * 34.0 + seed * 0.04, uv.y * 7.0)) * 0.5
+                        + fbm(float2(p.x * 13.0, uv.y * 4.0 - seed * 0.01)) * 0.5;
+                    float3 ground = mix(grass, earth, smoothstep(0.30, 0.86, blades));
+                    ground = mix(ground, mix(ground, scrub, 0.35), smoothstep(0.70, 0.96, blades) * 0.35);
+                    // Fog still washes the far edge of the grass, less than it
+                    // does the trees, and the near edge deepens.
+                    ground = mix(ground, mix(ground, color, 0.5), 0.30);
+                    float grassDepth = clamp((grassTop - uv.y) / max(grassTop, 0.001), 0.0, 1.0);
+                    ground = mix(mix(color, ground, 0.45), ground, smoothstep(0.0, 0.30, grassDepth));
+                    ground *= mix(1.0, 0.80, smoothstep(0.30, 1.0, grassDepth));
+                    // A ragged edge where the grass heads break the fog.
+                    float edge = (fbm(float2(p.x * 11.0 + seed * 0.05, 4.2)) - 0.5) * 0.045
+                        + (fbm(float2(p.x * 26.0, 9.1)) - 0.5) * 0.022;
+                    color = mix(color, ground, smoothstep(0.035, -0.02, uv.y - grassTop - edge));
             } else {
                     // day-fields: the land, not the sky. day-horizon divides
-                    // the frame between the two and day-rifts is sky alone, so
+                    // the frame between the two and day-fog is fog and grass, so
                     // a third cloud field would add nothing; this one keeps the
                     // sky to a strip along the top and gives the rest to the
                     // ground.

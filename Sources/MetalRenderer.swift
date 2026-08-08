@@ -27,7 +27,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
         case stackedStrata
         case smokyCircle
         case dayHorizon
-        case dayRifts
+        case dayFog
         case dayFields
 
         var slug: String {
@@ -38,7 +38,7 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             case .stackedStrata: return "stacked-strata"
             case .smokyCircle: return "smoky-circle"
             case .dayHorizon: return "day-horizon"
-            case .dayRifts: return "day-rifts"
+            case .dayFog: return "day-fog"
             case .dayFields: return "day-fields"
             }
         }
@@ -51,14 +51,14 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             case .stackedStrata: return 3
             case .smokyCircle: return 4
             case .dayHorizon: return 5
-            case .dayRifts: return 6
+            case .dayFog: return 6
             case .dayFields: return 7
             }
         }
 
         var mode: Mode {
             switch self {
-            case .dayHorizon, .dayRifts, .dayFields: return .day
+            case .dayHorizon, .dayFog, .dayFields: return .day
             default: return .night
             }
         }
@@ -327,8 +327,20 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             // Late afternoon: warmer break, gold-leaning land, mauve shelf.
             [SIMD3(0.58, 0.70, 0.82), SIMD3(0.91, 0.90, 0.87), SIMD3(0.93, 0.87, 0.74), SIMD3(0.74, 0.65, 0.36), SIMD3(0.65, 0.59, 0.63), SIMD3(0.26, 0.30, 0.18)]
         ]
+        // day-fog is desaturated almost to grey with one warm band, so none of
+        // the blue-sky day families suit it. Slots read as: fog aloft, luminous
+        // pale, warm cast, dry grass, vegetation, earth.
+        let fogFamilies: [[SIMD3<Float>]] = [
+            // Cold fog: neutral grey over rust.
+            [SIMD3(0.72, 0.74, 0.75), SIMD3(0.86, 0.87, 0.87), SIMD3(0.80, 0.78, 0.74), SIMD3(0.55, 0.47, 0.33), SIMD3(0.26, 0.30, 0.25), SIMD3(0.34, 0.25, 0.15)],
+            // Warmer fog: the light coming through, ochre grass.
+            [SIMD3(0.75, 0.75, 0.73), SIMD3(0.89, 0.88, 0.85), SIMD3(0.85, 0.81, 0.72), SIMD3(0.60, 0.52, 0.32), SIMD3(0.28, 0.31, 0.24), SIMD3(0.38, 0.28, 0.14)],
+            // Dusk fog: greyer and deeper, grass going to brown.
+            [SIMD3(0.66, 0.68, 0.71), SIMD3(0.80, 0.82, 0.84), SIMD3(0.76, 0.74, 0.72), SIMD3(0.47, 0.41, 0.30), SIMD3(0.22, 0.26, 0.23), SIMD3(0.29, 0.21, 0.14)]
+        ]
         let scenario = forcedScenario ?? rotation(for: mode).randomElement() ?? .originalForms
-        let paletteFamilies = scenario.mode == .day ? dayFamilies : nightFamilies
+        let paletteFamilies = scenario == .dayFog ? fogFamilies
+            : scenario.mode == .day ? dayFamilies : nightFamilies
         let palette = paletteFamilies[Int.random(in: 0..<paletteFamilies.count)]
         var value = ZibreiroUniforms()
         value.placement = SIMD4(random(0, 1000), random(0.68, 0.78), random(0.44, 0.56), random(0.20, 0.32))
@@ -343,11 +355,10 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             // rather than placement, provide its per-run variation.
             value.placement = SIMD4(random(0, 1000), 0.5, 0.5, random(0, 1))
             duration = random(5 * 60, 30 * 60)
-        } else if scenario == .dayRifts {
-            // The sweep only nudges the strata's vertical offsets here, so it
-            // can run slower than day-horizon's without the frame feeling
-            // fixed: the shearing layers carry the visible motion.
-            duration = random(14 * 60, 40 * 60) * (Bool.random() ? 1 : -1)
+        } else if scenario == .dayFog {
+            // Only shifts where the grass line sits. The fog's own breathing is
+            // the motion, so this can run long.
+            duration = random(20 * 60, 50 * 60) * (Bool.random() ? 1 : -1)
         } else if scenario == .dayFields {
             // Settles the land masses against one another rather than moving a
             // boundary, so it can run long without the frame feeling fixed.
@@ -378,12 +389,14 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
             // texture rather than as weather.
             value.motion.y = random(1 / (7 * 60), 1 / (3 * 60))
             value.motion.z = random(1 / (26 * 60), 1 / (11 * 60))
-        case .dayRifts:
-            // The slowest stratum's lateral rate, in frame widths per second.
-            // The shader scales the faster layers off this one, so their
-            // relative speeds stay fixed and only the overall pace varies.
-            value.motion.y = random(1 / (11 * 60), 1 / (6 * 60))
-            value.motion.z = 0
+        case .dayFog:
+            // A slow lateral drift of the veil, one frame width every 12–25
+            // minutes. Fog does not travel the way cloud does.
+            value.motion.y = random(1 / (25 * 60), 1 / (12 * 60))
+            // The breathing, in radians per second: the fog thickens and thins
+            // once every 5–11 minutes, taking the treeline with it. This is the
+            // composition's subject and the only reason to keep watching.
+            value.motion.z = Float.pi * 2 / random(5 * 60, 11 * 60)
         case .dayFields:
             // The cloud shadow's lateral rate in frame widths per second — one
             // crossing every 4–9 minutes. This is the composition's subject, so

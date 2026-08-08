@@ -88,11 +88,21 @@ func makeValidationCases() -> [ValidationCase] {
     day.bruised = SIMD4(0.58, 0.60, 0.67, 1)
     day.smokeGold = SIMD4(0.20, 0.31, 0.19, 1)
 
-    // day-rifts and day-fields carry their motion in motion.y and motion.z
+    // day-fog and day-fields carry their motion in motion.y and motion.z
     // respectively; both are otherwise the same daylight palette.
-    var rifts = day
-    rifts.surface = SIMD4(0.55, 0.72, 6, 20 * 60)
-    rifts.motion = SIMD4(1, 1.0 / (8 * 60), 0, 0)
+    // day-fog draws from its own grey/rust families, not the blue-sky ones.
+    var fog = ZibreiroUniforms()
+    fog.placement = day.placement
+    fog.widthsAndTopHeight = day.widthsAndTopHeight
+    fog.heightsAndMaterial = day.heightsAndMaterial
+    fog.surface = SIMD4(0.55, 0.72, 6, 30 * 60)
+    fog.motion = SIMD4(1, 1.0 / (18 * 60), .pi * 2 / (8 * 60), 0)
+    fog.baseDark = SIMD4(0.72, 0.74, 0.75, 1)
+    fog.deepRed = SIMD4(0.86, 0.87, 0.87, 1)
+    fog.ember = SIMD4(0.80, 0.78, 0.74, 1)
+    fog.ochre = SIMD4(0.55, 0.47, 0.33, 1)
+    fog.bruised = SIMD4(0.26, 0.30, 0.25, 1)
+    fog.smokeGold = SIMD4(0.34, 0.25, 0.15, 1)
 
     var fields = day
     fields.surface = SIMD4(0.55, 0.72, 7, 20 * 60)
@@ -101,7 +111,7 @@ func makeValidationCases() -> [ValidationCase] {
     return [
         ValidationCase(name: "night", uniforms: night, meanLuminanceBand: nil),
         ValidationCase(name: "day-horizon", uniforms: day, meanLuminanceBand: 0.30...0.80),
-        ValidationCase(name: "day-rifts", uniforms: rifts, meanLuminanceBand: 0.30...0.85),
+        ValidationCase(name: "day-fog", uniforms: fog, meanLuminanceBand: 0.35...0.85),
         ValidationCase(name: "day-fields", uniforms: fields, meanLuminanceBand: 0.25...0.80)
     ]
 }
