@@ -276,15 +276,18 @@ final class ZibreiroScreenSaverView: ScreenSaverView {
         text.string = renderer.currentScenarioName
         text.font = "Menlo" as CFTypeRef
         text.fontSize = isPreviewMode ? 11 : 34
-        text.alignmentMode = .center
+        text.alignmentMode = .right
         text.truncationMode = .none
         text.contentsScale = window?.backingScaleFactor ?? 2
         // Dark type on the light compositions, light type on the dark ones.
         text.foregroundColor = renderer.currentModeIsDay
             ? NSColor(white: 0.10, alpha: 0.75).cgColor
             : NSColor(white: 0.95, alpha: 0.70).cgColor
+        // Bottom right, inset by a margin that scales with the frame so it sits
+        // the same distance in on a preview tile as on a 5K display.
         let height = text.fontSize * 1.5
-        text.frame = CGRect(x: 0, y: bounds.midY - height / 2, width: bounds.width, height: height)
+        let margin = max(text.fontSize, min(bounds.width, bounds.height) * 0.04)
+        text.frame = CGRect(x: 0, y: margin, width: bounds.width - margin, height: height)
         // AppKit reorders sublayers to match subview order during layout, which
         // would otherwise put the MTKView's layer over this one. zPosition is
         // independent of sublayer order and survives that.
